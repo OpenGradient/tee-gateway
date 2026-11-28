@@ -53,6 +53,14 @@ from tee_gateway.pricing import compute_session_cost
 
 logger = logging.getLogger(__name__)
 
+# A model that is thinking, or writing a tool call that is buffered, streams
+# nothing to the client, and a relay or proxy drops a stream that is silent for
+# a few minutes (chat-api's OHTTP relay reads with a 210 s timeout). So a
+# stream that has sent nothing for this long gets an SSE comment. Every client
+# reads only `data:` lines, so it changes nothing else, and it is not signed.
+KEEPALIVE_SECONDS = 15.0
+_clock = time.monotonic
+
 
 def _split_text_and_images(content: Any) -> tuple[str, list[str]]:
     """Split a LangChain message content into plain text and image data URIs.
@@ -587,6 +595,7 @@ def _create_streaming_response(
             buffered_tool_calls = {}
             finish_reason = "stop"
             generated_images: list[str] = []
+            last_sent = _clock()
 
             try:
                 if image_output_model:
@@ -693,6 +702,7 @@ def _create_streaming_response(
                                 "model": chat_request.model,
                             }
                             yield f"data: {json.dumps(data)}\n\n"
+                            last_sent = _clock()
 
                     # --- Tool call chunks ---
                     if hasattr(chunk, "tool_call_chunks") and chunk.tool_call_chunks:
@@ -775,6 +785,7 @@ def _create_streaming_response(
                                     "model": chat_request.model,
                                 }
                                 yield f"data: {json.dumps(data)}\n\n"
+                                last_sent = _clock()
 
                     # --- Usage metadata ---
                     # LangChain emits usage deltas for most providers, so those
@@ -797,6 +808,11 @@ def _create_streaming_response(
                                 final_usage = {}
                             for key, value in normalized_chunk_usage.items():
                                 final_usage[key] = final_usage.get(key, 0) + value
+
+                    # --- Still here (see KEEPALIVE_SECONDS) ---
+                    if _clock() - last_sent >= KEEPALIVE_SECONDS:
+                        yield ": keep-alive\n\n"
+                        last_sent = _clock()
 
                 # Flush buffered tool calls for OpenAI/Anthropic
                 if buffer_tool_calls and buffered_tool_calls:

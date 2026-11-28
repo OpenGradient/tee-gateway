@@ -403,3 +403,80 @@ class TestChatController(BaseTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestStreamKeepAlive(unittest.TestCase):
+    """A model that is thinking streams nothing, and a relay drops a stream that
+    is silent for a few minutes (chat-api's reads time out after 210 s)."""
+
+    @patch("tee_gateway.controllers.chat_controller.get_tee_keys")
+    @patch("tee_gateway.controllers.chat_controller.get_chat_model_cached")
+    @patch("tee_gateway.controllers.chat_controller.connexion")
+    def test_a_long_think_keeps_the_stream_alive(
+        self, mock_connexion, mock_get_model, mock_get_tee_keys
+    ):
+        from langchain_core.messages import AIMessageChunk
+
+        from tee_gateway.controllers import chat_controller
+
+        mock_connexion.request.is_json = True
+        mock_connexion.request.get_json.return_value = {
+            "model": "abliterated-model-large-v2",
+            "messages": [{"role": "user", "content": "hi"}],
+            "stream": True,
+        }
+        mock_get_tee_keys.return_value = _mock_tee_keys()
+        now = [0.0]
+
+        def stream(_messages):
+            for _ in range(12):  # a minute of thinking, with nothing to show
+                now[0] += 5.0
+                yield AIMessageChunk(content="")
+            yield AIMessageChunk(
+                content="Hello",
+                usage_metadata={
+                    "input_tokens": 3,
+                    "output_tokens": 9,
+                    "total_tokens": 12,
+                },
+            )
+
+        model = Mock()
+        model.stream.side_effect = stream
+        mock_get_model.return_value = model
+
+        with patch.object(chat_controller, "_clock", lambda: now[0]):
+            events = list(create_chat_completion(None).response)
+
+        self.assertEqual(4, events.count(": keep-alive\n\n"))  # one per 15 s
+        data = [e for e in events if e.startswith("data: ")]
+        self.assertIn('"content": "Hello"', data[0])
+        final = json.loads(data[-2][len("data: ") :])
+        self.assertEqual("stop", final["choices"][0]["finish_reason"])
+        self.assertEqual(9, final["usage"]["completion_tokens"])
+        self.assertEqual("data: [DONE]\n\n", events[-1])
+
+    @patch("tee_gateway.controllers.chat_controller.get_tee_keys")
+    @patch("tee_gateway.controllers.chat_controller.get_chat_model_cached")
+    @patch("tee_gateway.controllers.chat_controller.connexion")
+    def test_a_quick_reply_has_none(
+        self, mock_connexion, mock_get_model, mock_get_tee_keys
+    ):
+        from langchain_core.messages import AIMessageChunk
+
+        mock_connexion.request.is_json = True
+        mock_connexion.request.get_json.return_value = {
+            "model": "abliterated-model-large-v2",
+            "messages": [{"role": "user", "content": "hi"}],
+            "stream": True,
+        }
+        mock_get_tee_keys.return_value = _mock_tee_keys()
+        model = Mock()
+        model.stream.return_value = iter(
+            [AIMessageChunk(content=""), AIMessageChunk(content="Hello")]
+        )
+        mock_get_model.return_value = model
+
+        events = list(create_chat_completion(None).response)
+
+        self.assertNotIn(": keep-alive\n\n", events)

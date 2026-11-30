@@ -153,9 +153,16 @@ The enclave runs with:
 
 ### PCR Measurements
 
-PCR (Platform Configuration Register) measurements uniquely fingerprint the enclave image — they change whenever the code or build environment changes. They are automatically written to `measurements.txt` by `scripts/run-enclave.sh` when the enclave starts.
+PCR (Platform Configuration Register) measurements uniquely fingerprint the enclave image. The build is reproducible: every input is pinned (base images by digest, Debian packages from a fixed snapshot, Python packages by `uv.lock`), so a given commit always produces the same PCRs, on any machine.
 
-The `measurements.txt` checked into this repository reflects the OpenGradient-operated deployment. **If you build and run your own enclave image, your PCR values will differ.** After running `make run`, your `measurements.txt` will be updated with your enclave's measurements. Share this file with your clients so they can verify attestation documents match your specific build.
+`measurements.txt` holds the PCRs of the image the checked-in code builds, and CI fails any change that would make it stale. To check it yourself, you only need Docker (no Nitro hardware):
+
+```bash
+make measurements MEASUREMENTS=/tmp/my-measurements.txt
+diff measurements.txt /tmp/my-measurements.txt
+```
+
+An operator running an unmodified checkout gets these same PCRs, which is what lets third-party enclaves join the network. `scripts/run-enclave.sh` also writes the running enclave's measurements to `measurements.txt` when it starts. On an unmodified checkout that leaves the file unchanged; a diff there means the enclave is not running the checked-in code.
 
 ## API Reference
 

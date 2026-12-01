@@ -20,7 +20,11 @@ all: run
 .PHONY: image
 image: $(image_tar)
 
-$(image_tar): Dockerfile scripts/start.sh pyproject.toml uv.lock
+# Everything the Dockerfile copies in, so an edited source file rebuilds.
+image_inputs := Dockerfile .dockerignore scripts/start.sh pyproject.toml uv.lock \
+	$(shell find tee_gateway -type f -not -path '*/__pycache__/*')
+
+$(image_tar): $(image_inputs)
 	find tee_gateway -exec touch -t 202311150000 {} \;
 	touch -t 202311150000 scripts/start.sh Dockerfile pyproject.toml uv.lock
 	SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) docker run \
@@ -41,6 +45,18 @@ $(image_eif): $(image_tar)
 	nitro-cli build-enclave \
 		--docker-uri $(image_tag) \
 		--output-file $(image_eif)
+
+# PCR0-2 of the image this checkout builds. CI runs the same target and fails
+# when the result differs from the checked-in measurements.txt; write it
+# elsewhere with `make measurements MEASUREMENTS=/path`.
+MEASUREMENTS ?= measurements.txt
+
+.PHONY: measurements
+measurements: $(image_tar)
+	docker load -i $(image_tar)
+	./scripts/measure-enclave.sh $(image_tag) > $(MEASUREMENTS).tmp
+	mv $(MEASUREMENTS).tmp $(MEASUREMENTS)
+	cat $(MEASUREMENTS)
 
 .PHONY: run
 run: $(image_eif)
@@ -107,6 +123,7 @@ help:
 	@echo "Available targets:"
 	@echo "  make run            - Build image, build EIF, and run in Nitro Enclave"
 	@echo "  make image          - Build reproducible Docker image TAR (Kaniko)"
+	@echo "  make measurements   - Build the image and write its PCRs to measurements.txt"
 	@echo "  make clean          - Remove build artifacts (.tar, .eif)"
 	@echo ""
 	@echo "  make health         - Check enclave health endpoint"

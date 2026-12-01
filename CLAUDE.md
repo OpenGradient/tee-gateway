@@ -54,6 +54,8 @@ make mypy                    # Run mypy type checker only
 
 # Build enclave image
 make image                   # Build Docker image as TAR using Kaniko
+make measurements            # Build it and write its PCR0-2 to measurements.txt
+                             # (needs only Docker; CI fails if the file is stale)
 
 # Build EIF and run in Nitro Enclave
 make run                     # or: make all
@@ -125,6 +127,26 @@ Server configuration:
 - **Nitriding daemon** runs on localhost:8080, provides TLS termination (port 443 externally)
 - Endpoints `/enclave/ready` and `/enclave/hash` used for nitriding registration
 - PCR measurements in `measurements.txt` fingerprint the exact enclave image
+
+### Measurements
+
+`measurements.txt` must always hold the PCRs of the image the checked-in code
+builds. The `Measurements` workflow builds the image on every PR that touches
+an image input, measures it (`scripts/measure-enclave.sh`: nitro-cli
+`build-enclave` in a pinned Amazon Linux container, no Nitro hardware needed),
+and fails on a mismatch, printing the JSON to commit. So a PR that changes
+code, `uv.lock` or the Dockerfile also updates `measurements.txt`, via
+`make measurements` or by copying the job's output.
+
+That only works because every build input is pinned in the `Dockerfile`: base
+images by digest, Debian packages from a fixed `snapshot.debian.org` date
+(`DEBIAN_SNAPSHOT`), nitriding by commit, Python packages by `uv.lock`. Never
+use a floating tag or the live apt mirror: the same commit would then measure
+differently from week to week. To take upstream updates (e.g. Debian security
+fixes), bump the digest or snapshot date in a PR and re-record the
+measurements. PCR1 depends only on nitro-cli's enclave kernel, which is the
+same in every release from 1.3.4 to 1.5.3, so the hosts' nitro-cli version
+does not affect the measurements.
 
 ### Supported Providers
 

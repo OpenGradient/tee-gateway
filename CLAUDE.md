@@ -345,10 +345,15 @@ tunables:
   a new signing key and no provider keys and keep answering requests wrongly.
   Dying is what the bare process did; keep it that way. `scripts/start.sh`
   `exec`s gunicorn so that status is the container's.
-- **`keepalive = 3600`.** nitriding's Go proxy pools idle loopback connections
-  with no idle timeout and does not retry a POST it has written; the server
-  must not be the side that closes an idle connection first (that race is a
-  bare 502 to the relay).
+- **`keepalive = 0`.** One request per loopback connection: every response
+  says `Connection: close`, so nitriding's Go proxy never pools it. With
+  `keepalive = 3600` (from the gunicorn switch, 2026-09-11) about 0.8% of
+  streams were cut off mid-body with no error event (chat-api's "TEE OHTTP
+  stream broke mid-response"); under Werkzeug, which closed after every
+  response, it was 0.03%. Don't turn keep-alive back on without watching
+  `chatapi.ohttp.stream.upstream_broken`. Never let the server close a pooled
+  connection *silently* either: the proxy does not retry a POST it has
+  written, so that race is a bare 502.
 - **`timeout = 0`.** The heartbeat watchdog is off because, with worker exit
   fatal, a false positive under load would take the enclave down.
 - `GUNICORN_THREADS` caps concurrent requests (each chat stream holds a

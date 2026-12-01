@@ -34,6 +34,11 @@ class TestChildExit(unittest.TestCase):
         self.assertEqual(0, gunicorn_conf.max_requests)
         self.assertFalse(getattr(gunicorn_conf, "preload_app", False))
 
+    def test_one_request_per_loopback_connection(self):
+        # Keep-alive let nitriding reuse loopback connections, and ~0.8% of
+        # streams were then cut off mid-body (see the module docstring).
+        self.assertEqual(0, gunicorn_conf.keepalive)
+
 
 if __name__ == "__main__":
     unittest.main()

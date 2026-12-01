@@ -25,10 +25,20 @@ survives a fork or a restart, so:
   what happens next.
 
 Connections to this server come only from nitriding's Go reverse proxy on
-loopback. Go's transport pools idle connections indefinitely (nitriding sets
-no IdleConnTimeout) and does not retry a POST it has already written, so the
-server must never be the side that closes an idle connection first; hence a
-keep-alive far longer than any realistic idle gap.
+loopback, and each one carries a single request (``keepalive = 0``): every
+response says ``Connection: close``, so the proxy never pools it, exactly as
+under Werkzeug. The switch to gunicorn originally kept loopback connections
+alive for an hour so the proxy could reuse them. From that deploy on, about
+0.8% of streamed responses were cut off mid-body with no error event: chat-api
+saw ``peer closed connection without sending complete message body``, and the
+browser saw its stream drop before any text. Before it, under Werkzeug's
+close-every-response behaviour, the rate was 0.03%. A fresh loopback
+connection costs a fraction of a millisecond; chat-api's TLS connection to
+nitriding is separate and stays alive.
+
+Because the server announces the close, there is none of the race that
+silently closing an idle pooled connection would cause (the proxy does not
+retry a POST it has already written, so that race is a bare 502).
 """
 
 from __future__ import annotations
@@ -50,9 +60,9 @@ threads = int(os.getenv("GUNICORN_THREADS", "64"))
 worker_connections = 1000
 backlog = 2048
 
-# Never let this server close an idle keep-alive connection before the Go
-# proxy does (see module docstring); an hour is "never" for loopback traffic.
-keepalive = 3600
+# One request per loopback connection (see module docstring): gunicorn then
+# sends `Connection: close` and the proxy does not reuse the connection.
+keepalive = 0
 
 # The gthread worker heartbeats from its main loop, so a long-running request
 # cannot trip this — but a GIL-starved main loop under heavy load could, and

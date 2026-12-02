@@ -994,6 +994,7 @@ class TestTemperatureOmission(unittest.TestCase):
                 google_api_key="test-google-key",
                 xai_api_key="test-xai-key",
                 moonshot_api_key="test-moonshot-key",
+                openrouter_api_key="test-openrouter-key",
             )
         )
 
@@ -1061,6 +1062,22 @@ class TestOpenRouterProviderRouting(unittest.TestCase):
         if cls._saved_config is not None:
             set_provider_config(cls._saved_config)
         get_chat_model_cached.cache_clear()
+
+    def test_ergo_1_0_pinned_to_bedrock_global(self):
+        # The bare "amazon-bedrock" slug would also match its pricier us
+        # endpoint, which the registry rate would under-bill.
+        model = get_chat_model_cached("ergo-1.0", 0.0, 1024)
+        self.assertEqual(model.model_name, "amazon/ergo-1.0")
+        self.assertIsNone(model.temperature)
+        self.assertEqual(
+            model.extra_body,
+            {
+                "provider": {
+                    "order": ["amazon-bedrock/global"],
+                    "allow_fallbacks": False,
+                }
+            },
+        )
 
     def test_deepseek_v4_pro_pinned_to_together(self):
         model = get_chat_model_cached("deepseek-v4-pro", 0.0, 1024)

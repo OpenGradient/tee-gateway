@@ -1228,6 +1228,22 @@ class SupportedModel(Enum):
         input_price_usd=Decimal("0.000003"),
         output_price_usd=Decimal("0.000006"),
     )
+    # Amazon Ergo 1.0 — open-weight agentic reasoning MoE (1.1T total / 55B
+    # active), released 2026-12-01, 1M context, 131K max output, text only.
+    # Pinned to Amazon Bedrock's global endpoint ($1.00 in / $3.00 out per
+    # MTok, openrouter.ai/api/v1/models/amazon/ergo-1.0/endpoints); the bare
+    # "amazon-bedrock" slug would also match the pricier us endpoint
+    # ($1.10 / $3.30), which this rate would under-bill. Bedrock's endpoint
+    # lists neither temperature nor top_p among its supported parameters, so
+    # supports_temperature=False rather than relying on OpenRouter to drop it.
+    ERGO_1_0 = ModelConfig(
+        provider="openrouter",
+        api_name="amazon/ergo-1.0",
+        input_price_usd=Decimal("0.000001"),
+        output_price_usd=Decimal("0.000003"),
+        supports_temperature=False,
+        openrouter_provider="amazon-bedrock/global",
+    )
     # DeepSeek V4 Pro 0813, routed through OpenRouter, pinned to Together
     # ($1.32 in / $3.96 out per MTok).
     DEEPSEEK_V4_PRO = ModelConfig(
@@ -1626,6 +1642,10 @@ _MODEL_LOOKUP: dict[str, SupportedModel] = {
     "aion-3.5": SupportedModel.AION_3_5,
     "aion-3-5": SupportedModel.AION_3_5,
     "aion-labs/aion-3.5": SupportedModel.AION_3_5,
+    "ergo-1.0": SupportedModel.ERGO_1_0,
+    "ergo-1-0": SupportedModel.ERGO_1_0,
+    "ergo": SupportedModel.ERGO_1_0,
+    "amazon/ergo-1.0": SupportedModel.ERGO_1_0,
     "deepseek-v4-pro": SupportedModel.DEEPSEEK_V4_PRO,
     "deepseek-v4-pro-0813": SupportedModel.DEEPSEEK_V4_PRO,
     "deepseek/deepseek-v4-pro-0813": SupportedModel.DEEPSEEK_V4_PRO,

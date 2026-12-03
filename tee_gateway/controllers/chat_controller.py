@@ -25,6 +25,7 @@ from langchain_core.messages import AIMessage, SystemMessage
 
 from tee_gateway.tee_manager import get_tee_keys, compute_tee_msg_hash
 from tee_gateway.llm_backend import (
+    CUMULATIVE_USAGE_PROVIDERS,
     get_provider_from_model,
     get_chat_model_cached,
     convert_messages,
@@ -778,8 +779,9 @@ def _create_streaming_response(
 
                     # --- Usage metadata ---
                     # LangChain emits usage deltas for most providers, so those
-                    # are accumulated. xAI exposes cumulative snapshots instead,
-                    # which are handled separately below.
+                    # are accumulated. The CUMULATIVE_USAGE_PROVIDERS (xAI,
+                    # Refuseless) send running-total snapshots instead, which
+                    # are handled separately below.
                     chunk_usage = extract_usage(chunk)
                     if chunk_usage:
                         normalized_chunk_usage = {
@@ -788,9 +790,10 @@ def _create_streaming_response(
                             "total_tokens": chunk_usage["total_tokens"],
                             "reasoning": chunk_usage.get("reasoning_tokens", 0),
                         }
-                        if provider == "x-ai":
-                            # xAI sends cumulative usage snapshots. Keep the
-                            # latest one instead of summing every chunk.
+                        if provider in CUMULATIVE_USAGE_PROVIDERS:
+                            # Each chunk carries the running total so far. Keep
+                            # the latest one instead of summing every chunk,
+                            # which would count the prompt once per chunk.
                             final_usage = normalized_chunk_usage
                         else:
                             if final_usage is None:

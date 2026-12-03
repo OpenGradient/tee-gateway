@@ -1155,8 +1155,6 @@ class TestReasoningEffortTranslation(unittest.TestCase):
                 self.assertEqual(model._default_params["reasoning_effort"], expected)
 
     def test_refuseless_deepseek_fast_keeps_none(self):
-        # DeepSeek on Refuseless takes DeepSeek's levels, not Kimi's: "none"
-        # turns thinking off rather than becoming "low".
         for sent, expected in (
             ("none", "none"),
             ("low", "low"),
@@ -1181,8 +1179,7 @@ class TestReasoningEffortTranslation(unittest.TestCase):
         self.assertNotIn("reasoning_effort", model._default_params)
         self.assertNotIn("temperature", model._default_params)
 
-    def test_nearai_sends_medium_up_to_high(self):
-        # DeepSeek V4.1 on NEAR AI 400s on "medium"; none, low and high work.
+    def test_refuseless_deepseek_sends_medium_up_to_high(self):
         for sent, expected in (
             ("none", "none"),
             ("low", "low"),
@@ -1195,12 +1192,10 @@ class TestReasoningEffortTranslation(unittest.TestCase):
                 )
                 self.assertEqual(model._default_params["reasoning_effort"], expected)
 
-    def test_nearai_omitted_sends_nothing(self):
+    def test_refuseless_deepseek_omitted_sends_nothing(self):
         model = get_chat_model_cached("deepseek-v4.1-flash-abliterated", 0.0, 1024)
-        self.assertEqual(
-            model.model_name, "deepseek-ai/DeepSeek-V4.1-Flash-1017-abliterated"
-        )
-        self.assertEqual(str(model.openai_api_base), "https://cloud-api.near.ai/v1")
+        self.assertEqual(model.model_name, "deepseek-v4.1-flash-abliterated")
+        self.assertEqual(str(model.openai_api_base), "https://api.refuseless.com/v1")
         # It takes a temperature, so the pinned 0.0 is sent.
         self.assertEqual(model.temperature, 0.0)
         self.assertNotIn("reasoning_effort", model._default_params)

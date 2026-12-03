@@ -40,8 +40,8 @@ The gateway solves this by running inside a hardware-isolated Nitro Enclave wher
 | ByteDance | seed-1.6, seed-1.8, seed-2.0-lite, dola-seed-2.0-mini, deepseek-v4-flash, glm-5.2 |
 | OpenRouter | ergo-1.0, aion-3.5, deepseek-v4-pro, hy4-preview, hermes-4-405b, hy3 |
 | abliteration.ai | abliterated-model-large-v2 |
-| NEAR AI | deepseek-v4.1-flash-abliterated |
-| Refuseless | deepseek-v4.1-flash-abliterated-fast, kimi-k3.1-pro-abliterated (also served for `kimi-k3.1-pro`) |
+| NEAR AI | none |
+| Refuseless | deepseek-v4.1-flash-abliterated-fast, deepseek-v4.1-flash-abliterated, kimi-k3.1-pro-abliterated (also served for `kimi-k3.1-pro`) |
 
 Image generation: minimax-h3-image, krea-3 and qwen-image-3.0-pro (via WaveSpeed), gpt-image-2,
 gpt-image-2.6-flare, gpt-image-2.6-sunburst, gpt-image-2.5-flare, gpt-image-2.5-sunburst, gemini-2.5-flash-image,

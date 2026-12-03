@@ -778,10 +778,7 @@ class TestModelRegistry(unittest.TestCase):
         self.assertEqual(cfg.output_price_usd, Decimal("0.00000045"))
         self.assertTrue(cfg.supports_temperature)
         self.assertEqual(cfg, get_model_config("deepseek-v4-1-flash-abliterated-fast"))
-        # The plain name stays on NEAR AI.
-        self.assertEqual(
-            get_model_config("deepseek-v4.1-flash-abliterated").provider, "nearai"
-        )
+        self.assertNotEqual(cfg, get_model_config("deepseek-v4.1-flash-abliterated"))
 
     def test_stock_kimi_k3_1_pro_names_resolve_to_abliterated(self):
         # The abliterated model replaced Moonshot's stock K3.1 Pro, so clients
@@ -798,16 +795,13 @@ class TestModelRegistry(unittest.TestCase):
 
     def test_deepseek_v4_1_flash_abliterated_resolves(self):
         cfg = get_model_config("deepseek-v4.1-flash-abliterated")
-        self.assertEqual(cfg.provider, "nearai")
-        self.assertEqual(
-            cfg.api_name, "deepseek-ai/DeepSeek-V4.1-Flash-1017-abliterated"
-        )
+        self.assertEqual(cfg.provider, "refuseless")
+        self.assertEqual(cfg.api_name, "deepseek-v4.1-flash-abliterated")
         self.assertEqual(cfg.input_price_usd, Decimal("0.0000003"))
         self.assertEqual(cfg.output_price_usd, Decimal("0.0000012"))
         self.assertTrue(cfg.supports_temperature)
         self.assertEqual(cfg, get_model_config("deepseek-v4-1-flash-abliterated"))
         self.assertEqual(cfg, get_model_config("deepseek-v4.1-flash-1017-abliterated"))
-        # NEAR's own id, as its API and docs spell it.
         self.assertEqual(
             cfg, get_model_config("deepseek-ai/DeepSeek-V4.1-Flash-1017-abliterated")
         )

@@ -795,8 +795,10 @@ class TestModelRegistry(unittest.TestCase):
 
     def test_deepseek_v4_1_flash_abliterated_resolves(self):
         cfg = get_model_config("deepseek-v4.1-flash-abliterated")
-        self.assertEqual(cfg.provider, "refuseless")
-        self.assertEqual(cfg.api_name, "deepseek-v4.1-flash-abliterated")
+        self.assertEqual(cfg.provider, "nearai")
+        self.assertEqual(
+            cfg.api_name, "deepseek-ai/DeepSeek-V4.1-Flash-1017-abliterated"
+        )
         self.assertEqual(cfg.input_price_usd, Decimal("0.0000003"))
         self.assertEqual(cfg.output_price_usd, Decimal("0.0000012"))
         self.assertTrue(cfg.supports_temperature)
@@ -804,6 +806,17 @@ class TestModelRegistry(unittest.TestCase):
         self.assertEqual(cfg, get_model_config("deepseek-v4.1-flash-1017-abliterated"))
         self.assertEqual(
             cfg, get_model_config("deepseek-ai/DeepSeek-V4.1-Flash-1017-abliterated")
+        )
+
+    def test_deepseek_v4_1_flash_abliterated_refuseless_resolves(self):
+        cfg = get_model_config("deepseek-v4.1-flash-abliterated-refuseless")
+        self.assertEqual(cfg.provider, "refuseless")
+        self.assertEqual(cfg.api_name, "deepseek-v4.1-flash-abliterated")
+        self.assertEqual(cfg.input_price_usd, Decimal("0.0000003"))
+        self.assertEqual(cfg.output_price_usd, Decimal("0.0000012"))
+        self.assertTrue(cfg.supports_temperature)
+        self.assertEqual(
+            cfg, get_model_config("deepseek-v4-1-flash-abliterated-refuseless")
         )
 
     def test_aion_3_5_resolves(self):
@@ -1465,6 +1478,13 @@ class TestCalculateSessionCostOPG(unittest.TestCase):
         # 1000*0.0000003 + 500*0.0000012 = 0.0003 + 0.0006 = 0.0009 USD
         self.assertEqual(
             self._calc("deepseek-v4.1-flash-abliterated", 1000, 500),
+            900_000_000_000_000,
+        )
+
+    def test_deepseek_v4_1_flash_abliterated_refuseless_cost(self):
+        # 1000*0.0000003 + 500*0.0000012 = 0.0003 + 0.0006 = 0.0009 USD
+        self.assertEqual(
+            self._calc("deepseek-v4.1-flash-abliterated-refuseless", 1000, 500),
             900_000_000_000_000,
         )
 

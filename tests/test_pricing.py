@@ -764,8 +764,8 @@ class TestModelRegistry(unittest.TestCase):
         cfg = get_model_config("hy4-flash")
         self.assertEqual(cfg.provider, "openrouter")
         self.assertEqual(cfg.api_name, "tencent/hy4-flash")
-        self.assertEqual(cfg.input_price_usd, Decimal("0.000000035"))
-        self.assertEqual(cfg.output_price_usd, Decimal("0.0000001405"))
+        self.assertEqual(cfg.input_price_usd, Decimal("0.00000007"))
+        self.assertEqual(cfg.output_price_usd, Decimal("0.000000281"))
         self.assertTrue(cfg.supports_temperature)
         self.assertEqual(cfg, get_model_config("tencent/hy4-flash"))
 
@@ -1415,10 +1415,10 @@ class TestCalculateSessionCostOPG(unittest.TestCase):
         )
 
     def test_hy4_flash_cost(self):
-        # 1000*0.000000035 + 500*0.0000001405 = 0.000035 + 0.00007025 = 0.00010525 USD
+        # 1000*0.00000007 + 500*0.000000281 = 0.00007 + 0.0001405 = 0.0002105 USD
         self.assertEqual(
             self._calc("hy4-flash", 1000, 500),
-            105_250_000_000_000,
+            210_500_000_000_000,
         )
 
     def test_abliterated_large_v2_cost(self):

@@ -1240,16 +1240,18 @@ class SupportedModel(Enum):
     # Tencent Hy4 Flash — released 2026-11-16: ~220B-parameter (12B active)
     # open-weight MoE, text + image input, 1,048,576-token context. Tencent
     # positions it for everyday/high-volume work at a fraction of Hy4's cost.
-    # Routed through OpenRouter like hy3 (Tencent Cloud is its only provider
-    # there); rate from openrouter.ai/api/v1/models. OpenRouter lists
+    # Routed through OpenRouter like hy3; rate from openrouter.ai/api/v1/models
+    # ($0.07/$0.281 per MTok since late Nov 2026, double its launch rate; Tencent
+    # Cloud, Fireworks and DeepInfra all bill that, so it is the price any
+    # unpinned request can land on). OpenRouter lists
     # `temperature` and `reasoning` among its supported parameters, and the
     # model card documents reasoning_effort (incl. no-think) for toggling
     # thinking, so no supports_temperature/force_temperature override.
     HY4_FLASH = ModelConfig(
         provider="openrouter",
         api_name="tencent/hy4-flash",
-        input_price_usd=Decimal("0.000000035"),
-        output_price_usd=Decimal("0.0000001405"),
+        input_price_usd=Decimal("0.00000007"),
+        output_price_usd=Decimal("0.000000281"),
     )
     # Tencent Hy4 Preview — 770B-parameter (49B active) open-weight MoE,
     # open-sourced 2026-08-28, aimed at coding agents and long-horizon

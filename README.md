@@ -38,7 +38,7 @@ The gateway solves this by running inside a hardware-isolated Nitro Enclave wher
 | Google | gemini-4-neon, gemini-4-hydrogen, gemini-4-carbon, gemini-4-argon, gemini-3.8-flash, gemini-3.7-flash, gemini-3.6-flash, gemini-3.5-flash, gemini-3.5-flash-lite, gemini-2.5-flash, gemini-2.5-flash-lite, gemini-2.5-pro, gemini-3-flash-preview, gemini-3.1-pro-preview |
 | xAI | grok-4.7, grok-4.6, grok-4.5, grok-4.3, grok-4.20-reasoning, grok-4.20-non-reasoning |
 | ByteDance | seed-1.6, seed-1.8, seed-2.0-lite, dola-seed-2.0-mini, deepseek-v4-flash, glm-5.2 |
-| OpenRouter | hy4-flash, aion-3.5, deepseek-v4-pro, hy4-preview, hermes-4-405b, hy3 |
+| OpenRouter | hy4-flash, ergo-1.0, aion-3.5, deepseek-v4-pro, hy4-preview, hermes-4-405b, hy3 |
 | abliteration.ai | abliterated-model-large-v2 |
 | Moonshot AI | kimi-k3.1-pro |
 | NEAR AI | deepseek-v4.1-flash-abliterated |
@@ -153,9 +153,16 @@ The enclave runs with:
 
 ### PCR Measurements
 
-PCR (Platform Configuration Register) measurements uniquely fingerprint the enclave image — they change whenever the code or build environment changes. They are automatically written to `measurements.txt` by `scripts/run-enclave.sh` when the enclave starts.
+PCR (Platform Configuration Register) measurements uniquely fingerprint the enclave image. The build is reproducible: every input is pinned (base images by digest, Debian packages from a fixed snapshot, Python packages by `uv.lock`), so a given commit always produces the same PCRs, on any machine.
 
-The `measurements.txt` checked into this repository reflects the OpenGradient-operated deployment. **If you build and run your own enclave image, your PCR values will differ.** After running `make run`, your `measurements.txt` will be updated with your enclave's measurements. Share this file with your clients so they can verify attestation documents match your specific build.
+`measurements.txt` holds the PCRs of the image the checked-in code builds, and CI fails any change that would make it stale. To check it yourself, you only need Docker (no Nitro hardware):
+
+```bash
+make measurements MEASUREMENTS=/tmp/my-measurements.txt
+diff measurements.txt /tmp/my-measurements.txt
+```
+
+An operator running an unmodified checkout gets these same PCRs, which is what lets third-party enclaves join the network. `scripts/run-enclave.sh` also writes the running enclave's measurements to `measurements.txt` when it starts. On an unmodified checkout that leaves the file unchanged; a diff there means the enclave is not running the checked-in code.
 
 ## API Reference
 

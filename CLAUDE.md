@@ -54,6 +54,8 @@ make mypy                    # Run mypy type checker only
 
 # Build enclave image
 make image                   # Build Docker image as TAR using Kaniko
+make measurements            # Build it and write its PCR0-2 to measurements.txt
+                             # (needs only Docker; CI fails if the file is stale)
 
 # Build EIF and run in Nitro Enclave
 make run                     # or: make all
@@ -126,6 +128,26 @@ Server configuration:
 - Endpoints `/enclave/ready` and `/enclave/hash` used for nitriding registration
 - PCR measurements in `measurements.txt` fingerprint the exact enclave image
 
+### Measurements
+
+`measurements.txt` must always hold the PCRs of the image the checked-in code
+builds. The `Measurements` workflow builds the image on every PR that touches
+an image input, measures it (`scripts/measure-enclave.sh`: nitro-cli
+`build-enclave` in a pinned Amazon Linux container, no Nitro hardware needed),
+and fails on a mismatch, printing the JSON to commit. So a PR that changes
+code, `uv.lock` or the Dockerfile also updates `measurements.txt`, via
+`make measurements` or by copying the job's output.
+
+That only works because every build input is pinned in the `Dockerfile`: base
+images by digest, Debian packages from a fixed `snapshot.debian.org` date
+(`DEBIAN_SNAPSHOT`), nitriding by commit, Python packages by `uv.lock`. Never
+use a floating tag or the live apt mirror: the same commit would then measure
+differently from week to week. To take upstream updates (e.g. Debian security
+fixes), bump the digest or snapshot date in a PR and re-record the
+measurements. PCR1 depends only on nitro-cli's enclave kernel, which is the
+same in every release from 1.3.4 to 1.5.3, so the hosts' nitro-cli version
+does not affect the measurements.
+
 ### Supported Providers
 
 `model_registry.py` is the source of truth; this list mirrors it. Model name
@@ -135,7 +157,7 @@ prefixes determine routing:
 - **Google**: gemini-4-neon, gemini-4-hydrogen, gemini-4-carbon, gemini-4-argon, gemini-3.8-flash, gemini-3.7-flash, gemini-3.6-flash, gemini-3.5-flash, gemini-3.5-flash-lite, gemini-2.5-flash, gemini-2.5-flash-lite, gemini-2.5-pro, gemini-3-flash-preview, gemini-3.1-pro-preview; image generation: gemini-2.5-flash-image, gemini-3.1-flash-image, gemini-nano-banana-2.1
 - **xAI**: grok-4.7, grok-4.6, grok-4.5, grok-4.3, grok-4.20-reasoning, grok-4.20-non-reasoning; image generation: grok-2-image, grok-imagine-image-2.0
 - **ByteDance** (BytePlus ModelArk, OpenAI-compatible, ap-southeast): seed-1.6, seed-1.8, seed-2.0-lite, deepseek-v4-flash, glm-5.2 (Z.ai's model served via a ModelArk deployment endpoint); image generation: seedream-4.0, seedream-5.0-lite, seedance-4.5, seedance-5.0
-- **OpenRouter** (OpenAI-compatible): hy4-flash, aion-3.5, deepseek-v4-pro (pinned to Together), hy4-preview, hermes-4-405b, hy3
+- **OpenRouter** (OpenAI-compatible): hy4-flash, ergo-1.0 (pinned to Amazon Bedrock), aion-3.5, deepseek-v4-pro (pinned to Together), hy4-preview, hermes-4-405b, hy3
 - **abliteration.ai** (OpenAI-compatible): abliterated-model-large-v2
 - **Moonshot AI** (Kimi API, OpenAI-compatible, api.moonshot.ai): kimi-k3.1-pro
 - **NEAR AI** (NEAR AI Cloud, OpenAI-compatible, cloud-api.near.ai): deepseek-v4.1-flash-abliterated
@@ -345,10 +367,15 @@ tunables:
   a new signing key and no provider keys and keep answering requests wrongly.
   Dying is what the bare process did; keep it that way. `scripts/start.sh`
   `exec`s gunicorn so that status is the container's.
-- **`keepalive = 3600`.** nitriding's Go proxy pools idle loopback connections
-  with no idle timeout and does not retry a POST it has written; the server
-  must not be the side that closes an idle connection first (that race is a
-  bare 502 to the relay).
+- **`keepalive = 0`.** One request per loopback connection: every response
+  says `Connection: close`, so nitriding's Go proxy never pools it. With
+  `keepalive = 3600` (from the gunicorn switch, 2026-09-11) about 0.8% of
+  streams were cut off mid-body with no error event (chat-api's "TEE OHTTP
+  stream broke mid-response"); under Werkzeug, which closed after every
+  response, it was 0.03%. Don't turn keep-alive back on without watching
+  `chatapi.ohttp.stream.upstream_broken`. Never let the server close a pooled
+  connection *silently* either: the proxy does not retry a POST it has
+  written, so that race is a bare 502.
 - **`timeout = 0`.** The heartbeat watchdog is off because, with worker exit
   fatal, a false positive under load would take the enclave down.
 - `GUNICORN_THREADS` caps concurrent requests (each chat stream holds a

@@ -806,6 +806,18 @@ class TestModelRegistry(unittest.TestCase):
         self.assertEqual(cfg, get_model_config("aion-3-5"))
         self.assertEqual(cfg, get_model_config("aion-labs/aion-3.5"))
 
+    def test_ergo_1_0_resolves(self):
+        cfg = get_model_config("ergo-1.0")
+        self.assertEqual(cfg.provider, "openrouter")
+        self.assertEqual(cfg.api_name, "amazon/ergo-1.0")
+        self.assertEqual(cfg.openrouter_provider, "amazon-bedrock/global")
+        self.assertEqual(cfg.input_price_usd, Decimal("0.000001"))
+        self.assertEqual(cfg.output_price_usd, Decimal("0.000003"))
+        self.assertFalse(cfg.supports_temperature)
+        for alias in ("ergo-1-0", "ergo", "amazon/ergo-1.0"):
+            with self.subTest(alias=alias):
+                self.assertEqual(cfg, get_model_config(alias))
+
     def test_hy4_preview_resolves(self):
         cfg = get_model_config("hy4-preview")
         self.assertEqual(cfg.provider, "openrouter")
@@ -1448,6 +1460,12 @@ class TestCalculateSessionCostOPG(unittest.TestCase):
             self._calc("aion-3.5", 1000, 500),
             6_000_000_000_000_000,
         )
+
+    def test_ergo_1_0_cost(self):
+        cost = self._calc("ergo-1.0", 1000, 500)
+        self.assertEqual(cost, _expected_cost_opg("ergo-1.0", 1000, 500))
+        # 1000*0.000001 + 500*0.000003 = 0.001 + 0.0015 = 0.0025 USD
+        self.assertEqual(cost, 2_500_000_000_000_000)
 
     def test_hy4_preview_cost(self):
         self.assertEqual(

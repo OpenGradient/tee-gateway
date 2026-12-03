@@ -1,0 +1,80 @@
+name: Measurements
+
+# measurements.txt publishes the PCRs of the enclave image this repo builds, so
+# third parties can check what code an enclave runs. This job builds the image
+# from the checkout, measures it, and fails when the PCRs differ from the
+# checked-in file. Any change that alters the image (code, lockfile,
+# Dockerfile, a pinned base image or Debian snapshot) must update
+# measurements.txt in the same PR: run `make measurements`, or copy the JSON
+# this job prints.
+
+on:
+  pull_request:
+    # Inputs to the image (see the Dockerfile and .dockerignore) plus this
+    # check itself. If you make this a required check, drop the filter:
+    # a required check that never runs blocks the PR.
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - Makefile
+      - pyproject.toml
+      - uv.lock
+      - scripts/start.sh
+      - scripts/measure-enclave.sh
+      - tee_gateway/**
+      - measurements.txt
+      - .github/workflows/measurements.yml
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  measurements:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build image
+        run: make image
+
+      - name: Measure image
+        run: make measurements MEASUREMENTS="$RUNNER_TEMP/computed-measurements.txt"
+
+      - name: Keep the computed measurements
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: computed-measurements
+          path: ${{ runner.temp }}/computed-measurements.txt
+          if-no-files-found: ignore
+
+      - name: Compare with measurements.txt
+        run: |
+          computed="$RUNNER_TEMP/computed-measurements.txt"
+          pcrs='.Measurements | {PCR0, PCR1, PCR2}'
+          if [ "$(jq -S "$pcrs" measurements.txt)" = "$(jq -S "$pcrs" "$computed")" ]; then
+            echo "measurements.txt matches the image this commit builds."
+            exit 0
+          fi
+          {
+            echo "### measurements.txt does not match this commit"
+            echo
+            echo "Replace measurements.txt with:"
+            echo
+            echo '```json'
+            cat "$computed"
+            echo '```'
+            echo
+            echo "Checked in:"
+            echo
+            echo '```json'
+            cat measurements.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::error file=measurements.txt::measurements.txt does not match the image this commit builds. Run 'make measurements' and commit the result, or copy it from this job's summary."
+          echo "Computed:"; cat "$computed"
+          echo "Checked in:"; cat measurements.txt
+          exit 1

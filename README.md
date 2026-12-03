@@ -18,7 +18,7 @@ The gateway solves this by running inside a hardware-isolated Nitro Enclave wher
 
 ## Features
 
-- **Multi-provider routing** - OpenAI, Anthropic, Google Gemini, xAI Grok, ByteDance (BytePlus ModelArk), OpenRouter, abliteration.ai, Moonshot AI (Kimi), NEAR AI
+- **Multi-provider routing** - OpenAI, Anthropic, Google Gemini, xAI Grok, ByteDance (BytePlus ModelArk), OpenRouter, abliteration.ai, NEAR AI, Refuseless
 - **Remote attestation** - AWS Nitro attestation documents with PCR measurements
 - **Response signing** - RSA-PSS signatures on all inference results
 - **Request integrity** - SHA256 hash of original request included in signed response
@@ -40,8 +40,8 @@ The gateway solves this by running inside a hardware-isolated Nitro Enclave wher
 | ByteDance | seed-1.6, seed-1.8, seed-2.0-lite, dola-seed-2.0-mini, deepseek-v4-flash, glm-5.2 |
 | OpenRouter | ergo-1.0, aion-3.5, deepseek-v4-pro, hy4-preview, hermes-4-405b, hy3 |
 | abliteration.ai | abliterated-model-large-v2 |
-| Moonshot AI | kimi-k3.1-pro |
 | NEAR AI | deepseek-v4.1-flash-abliterated |
+| Refuseless | deepseek-v4.1-flash-abliterated-fast, kimi-k3.1-pro-abliterated (also served for `kimi-k3.1-pro`) |
 
 Image generation: minimax-h3-image, krea-3 and qwen-image-3.0-pro (via WaveSpeed), gpt-image-2,
 gpt-image-2.6-flare, gpt-image-2.6-sunburst, gpt-image-2.5-flare, gpt-image-2.5-sunburst, gemini-2.5-flash-image,
@@ -71,6 +71,7 @@ export ZAI_API_KEY=...   # Z.ai Model API
 export ABLITERATION_API_KEY=...  # abliteration.ai
 export MOONSHOT_API_KEY=...      # Moonshot AI (Kimi)
 export NEARAI_API_KEY=...        # NEAR AI Cloud
+export REFUSELESS_API_KEY=...    # Refuseless (DeepSeek V4.1 Flash fast, Kimi K3.1 Pro abliterated)
 export WAVESPEED_API_KEY=...  # WaveSpeed (minimax-h3-image, krea-3, qwen-image-3.0-pro)
 
 # Run server (starts the Flask/connexion app on port 8000)
@@ -435,6 +436,7 @@ Clients use an x402-compatible client (e.g., the [x402 SDK](https://github.com/o
 | `ABLITERATION_API_KEY` | - | abliteration.ai API key (injected as `abliteration_api_key`) |
 | `MOONSHOT_API_KEY` | - | Moonshot AI Kimi API key, from platform.moonshot.ai (injected as `moonshot_api_key`) |
 | `NEARAI_API_KEY` | - | NEAR AI Cloud API key (injected as `nearai_api_key`) |
+| `REFUSELESS_API_KEY` | - | Refuseless API key (injected as `refuseless_api_key`) |
 | `WAVESPEED_API_KEY` | - | WaveSpeed API key (injected as `wavespeed_api_key`) |
 | `EVM_PAYMENT_ADDRESS` | - | Wallet address to receive x402 payments |
 | `FACILITATOR_URL` | see `tee_gateway/__main__.py` | x402 payment facilitator endpoint |

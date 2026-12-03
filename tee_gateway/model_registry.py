@@ -44,7 +44,7 @@ class ImageResolutionTier:
 class ModelConfig:
     # "openai" | "anthropic" | "google" | "x-ai" | "bytedance" |
     # "openrouter" | "zai" | "abliteration" | "moonshot" | "nearai" |
-    # "wavespeed"
+    # "refuseless" | "wavespeed"
     provider: str
     api_name: str  # model name sent to provider API
     input_price_usd: Decimal  # USD per token
@@ -1320,19 +1320,36 @@ class SupportedModel(Enum):
         image_aspect_ratio_param="size",
     )
 
-    # ── Moonshot AI (Kimi API, OpenAI-compatible) ───────────────────────
-    # Kimi K3.1 Pro — open-weight multimodal reasoning model, released
-    # 2026-10-23, 1M context. Called directly rather than through OpenRouter:
-    # same list price, without OpenRouter's credit fee. Rate from
-    # platform.moonshot.ai/docs/pricing/chat ($2 in / $10 out per MTok; the
-    # separate kimi-k3.1-pro-highspeed slug is twice that and not registered).
-    # The quickstart says temperature, top_p, n and the penalties are fixed
-    # and must be omitted, so supports_temperature=False.
-    KIMI_K3_1_PRO = ModelConfig(
-        provider="moonshot",
-        api_name="kimi-k3.1-pro",
-        input_price_usd=Decimal("0.000002"),
-        output_price_usd=Decimal("0.00001"),
+    # ── Refuseless (OpenAI-compatible) ──────────────────────────────────
+    # DeepSeek V4.1 Flash abliterated, Refuseless's fast serving of it: 1M
+    # context, a reasoning model that thinks far less than NEAR's at the same
+    # effort and streams ~170 tok/s against NEAR's ~95 (measured with
+    # scripts/compare_deepseek_speed.py). $0.12 in / $0.45 out per MTok, as
+    # refuseless.com/models lists it; its $0.025 cached-input rate isn't
+    # modelled, so cached input bills at the full input rate. temperature and
+    # reasoning_effort "none" and "high" were accepted by the live API, so no
+    # restriction flags.
+    DEEPSEEK_V4_1_FLASH_ABLITERATED_FAST = ModelConfig(
+        provider="refuseless",
+        api_name="deepseek-v4.1-flash-abliterated-fast",
+        input_price_usd=Decimal("0.00000012"),
+        output_price_usd=Decimal("0.00000045"),
+    )
+
+    # Kimi K3.1 Pro abliterated — Moonshot's open-weight multimodal reasoning
+    # model (1M context) with refusals removed from the weights. It replaces
+    # stock Kimi K3.1 Pro (Moonshot's own API): every kimi-k3.1-pro alias
+    # resolves here. $1.50 in / $3.00 out per MTok, as refuseless.com/models
+    # lists it; that is a preview price 40% under its $2.50 / $5.00 list
+    # rate, so re-check it, or this under-bills once the preview ends.
+    # Moonshot fixes temperature, top_p, n and the penalties on K3.1 Pro and
+    # requires them omitted; the abliterated weights keep that behaviour, so
+    # supports_temperature=False.
+    KIMI_K3_1_PRO_ABLITERATED = ModelConfig(
+        provider="refuseless",
+        api_name="kimi-k3.1-pro-abliterated",
+        input_price_usd=Decimal("0.0000015"),
+        output_price_usd=Decimal("0.000003"),
         supports_temperature=False,
     )
 
@@ -1663,11 +1680,18 @@ _MODEL_LOOKUP: dict[str, SupportedModel] = {
     "glm-5.2": SupportedModel.GLM_5_2,
     "ep-20260803211658-fwpzs": SupportedModel.GLM_5_2,
     "glm-image": SupportedModel.GLM_IMAGE,
-    # Moonshot AI
-    "kimi-k3.1-pro": SupportedModel.KIMI_K3_1_PRO,
-    "kimi-k3-1-pro": SupportedModel.KIMI_K3_1_PRO,
-    "kimi-3.1-pro": SupportedModel.KIMI_K3_1_PRO,
-    "moonshotai/kimi-k3.1-pro": SupportedModel.KIMI_K3_1_PRO,
+    # Refuseless. The stock kimi-k3.1-pro names resolve to the abliterated
+    # model, which replaced Moonshot's. The plain deepseek-v4.1-flash-abliterated
+    # names stay on NEAR AI (below); only the -fast names come here.
+    "deepseek-v4.1-flash-abliterated-fast": SupportedModel.DEEPSEEK_V4_1_FLASH_ABLITERATED_FAST,
+    "deepseek-v4-1-flash-abliterated-fast": SupportedModel.DEEPSEEK_V4_1_FLASH_ABLITERATED_FAST,
+    "kimi-k3.1-pro-abliterated": SupportedModel.KIMI_K3_1_PRO_ABLITERATED,
+    "kimi-k3-1-pro-abliterated": SupportedModel.KIMI_K3_1_PRO_ABLITERATED,
+    "moonshotai/kimi-k3.1-pro-abliterated": SupportedModel.KIMI_K3_1_PRO_ABLITERATED,
+    "kimi-k3.1-pro": SupportedModel.KIMI_K3_1_PRO_ABLITERATED,
+    "kimi-k3-1-pro": SupportedModel.KIMI_K3_1_PRO_ABLITERATED,
+    "kimi-3.1-pro": SupportedModel.KIMI_K3_1_PRO_ABLITERATED,
+    "moonshotai/kimi-k3.1-pro": SupportedModel.KIMI_K3_1_PRO_ABLITERATED,
     # NEAR AI
     "deepseek-v4.1-flash-abliterated": SupportedModel.DEEPSEEK_V4_1_FLASH_ABLITERATED,
     "deepseek-v4-1-flash-abliterated": SupportedModel.DEEPSEEK_V4_1_FLASH_ABLITERATED,

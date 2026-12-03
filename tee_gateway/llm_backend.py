@@ -77,6 +77,10 @@ MOONSHOT_BASE_URL = "https://api.moonshot.ai/v1"
 # chunk when stream_options.include_usage is set, which stream_usage does.
 NEARAI_BASE_URL = "https://cloud-api.near.ai/v1"
 
+# Refuseless's OpenAI-compatible endpoint (abliterated open-weight models);
+# ChatOpenAI appends /chat/completions.
+REFUSELESS_BASE_URL = "https://api.refuseless.com/v1"
+
 # WaveSpeed REST API. Image models are submitted to /{model_id} as async
 # predictions and polled at /predictions/{id}/result (see image_generation).
 WAVESPEED_BASE_URL = "https://api.wavespeed.ai/api/v3"
@@ -91,6 +95,7 @@ zai_http_client: Optional[httpx.Client] = None
 abliteration_http_client: Optional[httpx.Client] = None
 moonshot_http_client: Optional[httpx.Client] = None
 nearai_http_client: Optional[httpx.Client] = None
+refuseless_http_client: Optional[httpx.Client] = None
 wavespeed_http_client: Optional[httpx.Client] = None
 
 
@@ -102,6 +107,7 @@ def set_provider_config(config: ProviderConfig) -> None:
     global _provider_config, openai_http_client, xai_http_client, bytedance_http_client
     global openrouter_http_client, zai_http_client, wavespeed_http_client
     global abliteration_http_client, moonshot_http_client, nearai_http_client
+    global refuseless_http_client
 
     old_openai = openai_http_client
     old_xai = xai_http_client
@@ -111,6 +117,7 @@ def set_provider_config(config: ProviderConfig) -> None:
     old_abliteration = abliteration_http_client
     old_moonshot = moonshot_http_client
     old_nearai = nearai_http_client
+    old_refuseless = refuseless_http_client
     old_wavespeed = wavespeed_http_client
 
     openai_http_client = httpx.Client(
@@ -184,6 +191,14 @@ def set_provider_config(config: ProviderConfig) -> None:
         http2=True,
         follow_redirects=False,
     )
+    refuseless_http_client = httpx.Client(
+        base_url=REFUSELESS_BASE_URL,
+        headers={"Authorization": f"Bearer {config.refuseless_api_key or ''}"},
+        timeout=_TIMEOUT,
+        limits=_LIMITS,
+        http2=True,
+        follow_redirects=False,
+    )
     wavespeed_http_client = httpx.Client(
         base_url=WAVESPEED_BASE_URL,
         headers={"Authorization": f"Bearer {config.wavespeed_api_key or ''}"},
@@ -220,6 +235,8 @@ def set_provider_config(config: ProviderConfig) -> None:
         old_moonshot.close()
     if old_nearai is not None:
         old_nearai.close()
+    if old_refuseless is not None:
+        old_refuseless.close()
     if old_wavespeed is not None:
         old_wavespeed.close()
 
@@ -534,6 +551,32 @@ def get_chat_model_cached(
             stream_usage=True,
         )  # type: ignore [call-arg]
 
+    elif provider == "refuseless":
+        if not config.refuseless_api_key:
+            raise ValueError("refuseless_api_key not set in ProviderConfig")
+
+        if refuseless_http_client is None:
+            raise RuntimeError("Refuseless HTTP client has not been initialized")
+
+        return ChatOpenAI(
+            model=api_name,
+            temperature=effective_temp,
+            max_tokens=max_tokens,
+            http_client=refuseless_http_client,
+            api_key=SecretStr(config.refuseless_api_key),
+            base_url=REFUSELESS_BASE_URL,
+            # Per model family: Kimi K3.1 Pro abliterated keeps Kimi's
+            # low/high/max levels, so it takes Moonshot's translation; DeepSeek
+            # V4.1 Flash abliterated has DeepSeek's levels, like NEAR's.
+            reasoning_effort=(
+                _refuseless_effort(api_name).get(reasoning_effort, reasoning_effort)
+                if reasoning_effort is not None
+                else None
+            ),
+            streaming=True,
+            stream_usage=True,
+        )  # type: ignore [call-arg]
+
     else:
         raise ValueError(f"Unsupported provider: {provider}")
 
@@ -555,6 +598,18 @@ _MOONSHOT_REASONING_EFFORT: dict[str, str] = {"none": "low", "medium": "high"}
 # low and high, but answers "medium" with a 400 (its levels are low, high,
 # xhigh and max), so "medium" goes up to "high". The rest pass through.
 _NEARAI_REASONING_EFFORT: dict[str, str] = {"medium": "high"}
+
+
+def _refuseless_effort(api_name: str) -> dict[str, str]:
+    """The reasoning_effort translation for a Refuseless model.
+
+    Kimi takes Moonshot's (no "none" or "medium"). DeepSeek V4.1 takes NEAR's:
+    "none" and "high" were accepted live; "medium" wasn't tried on Refuseless
+    and is sent as "high", as DeepSeek's levels have no medium.
+    """
+    if api_name.startswith("kimi-"):
+        return _MOONSHOT_REASONING_EFFORT
+    return _NEARAI_REASONING_EFFORT
 
 
 def validate_reasoning_effort(value: Any) -> None:

@@ -253,6 +253,67 @@ class TestChatStreamingOpengradient(unittest.TestCase):
             {"prompt_tokens": 10, "completion_tokens": 20, "total_tokens": 30},
         )
 
+    def test_unlisted_provider_running_totals_bill_latest_snapshot(self):
+        # A provider not known to stream running totals that sends them anyway
+        # (the same prompt count on every chunk) is detected, and billed for
+        # the last snapshot rather than the sum.
+        from tee_gateway.controllers import chat_controller
+
+        first = MagicMock()
+        first.content = "hel"
+        first.tool_call_chunks = []
+        first.usage_metadata = {
+            "input_tokens": 10,
+            "output_tokens": 5,
+            "total_tokens": 15,
+        }
+        second = MagicMock()
+        second.content = "lo"
+        second.tool_call_chunks = []
+        second.usage_metadata = {
+            "input_tokens": 10,
+            "output_tokens": 20,
+            "total_tokens": 30,
+        }
+        fake_model = MagicMock()
+        fake_model.stream.return_value = iter([first, second])
+
+        with (
+            patch.object(
+                chat_controller, "get_chat_model_cached", return_value=fake_model
+            ),
+            patch.object(
+                chat_controller, "get_provider_from_model", return_value="openrouter"
+            ),
+            patch.object(
+                chat_controller, "compute_session_cost", return_value=_fake_cost()
+            ),
+            patch.object(
+                chat_controller, "get_tee_keys", return_value=_fake_tee_keys()
+            ),
+            patch.object(
+                chat_controller,
+                "compute_tee_msg_hash",
+                return_value=(b"h", "ih", "oh"),
+            ),
+        ):
+            request = _chat_request()
+            request.model = "hy3"
+            request.stream = True
+            response = chat_controller._create_streaming_response(request)
+            chunks = [
+                c.decode() if isinstance(c, bytes) else c for c in response.response
+            ]
+
+        data_events = [
+            c for c in chunks if c.startswith("data: ") and "[DONE]" not in c
+        ]
+        final = json.loads(data_events[-1][len("data: ") :].strip())
+        self.assertEqual(
+            final["usage"],
+            {"prompt_tokens": 10, "completion_tokens": 20, "total_tokens": 30},
+        )
+
 
 class TestCompletionsOpengradient(unittest.TestCase):
     def test_opengradient_block_embedded_on_completion(self):

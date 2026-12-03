@@ -162,6 +162,17 @@ key set, or via GitHub Actions → **Test** → *Run workflow* (the
 `live-provider-usage` job, `workflow_dispatch` only). It is not part of a
 routine model addition — the docs are.
 
+A new **provider** is different: add one of its models to the suite's
+`PROVIDER_SMOKE_MODELS` (and its key to the workflow) and run it once before
+the provider takes traffic. Providers stream usage either as per-chunk
+increments or as running totals; running totals summed bill the prompt once
+per chunk, and the suite's prompt-token ceiling fails on exactly that. A
+provider that sends running totals goes in `CUMULATIVE_USAGE_PROVIDERS`
+(`llm_backend.py`, or `provider == "x-ai"` in the streaming usage block if that
+set hasn't landed yet). `StreamUsage` (`stream_usage.py`) catches an unlisted one at runtime on the
+streaming path and logs it, but the non-streaming path is merged inside
+LangChain where nothing can see the chunks.
+
 When a flag is right, `llm_backend` passes `None` for that field, which every
 `langchain-<provider>` package turns into "omit the key" rather than "send
 null".

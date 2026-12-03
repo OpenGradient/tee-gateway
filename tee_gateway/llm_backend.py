@@ -251,16 +251,24 @@ def get_provider_from_model(model: str) -> str:
     return cfg.provider
 
 
+# Providers whose streamed chunks each carry the running usage total so far,
+# not that chunk's increment. Summing their chunks counts the prompt once per
+# chunk and the output quadratically, so their usage is taken from the latest
+# chunk instead.
+CUMULATIVE_USAGE_PROVIDERS = frozenset({"x-ai", "refuseless"})
+
+
 def non_streaming_invoke_kwargs(provider: str) -> Dict[str, Any]:
     """Kwargs for ``model.invoke()`` when a true non-streaming call is needed.
 
     Chat models are cached with ``streaming=True`` for the streaming endpoint,
-    so ``invoke()`` streams internally and LangChain merges the chunks. xAI
-    reports cumulative usage snapshots on every chunk, which that merge sums
-    into inflated token counts — force a real non-streaming request so the
-    provider returns one authoritative usage object.
+    so ``invoke()`` streams internally and LangChain merges the chunks. The
+    providers in ``CUMULATIVE_USAGE_PROVIDERS`` report cumulative usage
+    snapshots on every chunk, which that merge sums into inflated token
+    counts — force a real non-streaming request so the provider returns one
+    authoritative usage object.
     """
-    return {"stream": False} if provider == "x-ai" else {}
+    return {"stream": False} if provider in CUMULATIVE_USAGE_PROVIDERS else {}
 
 
 @lru_cache(maxsize=64)

@@ -50,6 +50,7 @@ from tee_gateway.moderation import (
     should_moderate_model,
 )
 from tee_gateway.pricing import compute_session_cost
+from tee_gateway.stream_usage import StreamUsage
 
 logger = logging.getLogger(__name__)
 
@@ -662,6 +663,13 @@ def _create_streaming_response(
                     # get_chat_model_cached).
                     chunks_iter = model.stream(langchain_messages)  # type: ignore[assignment]
 
+                # xAI is known to stream running usage totals; any other
+                # provider that does is detected by StreamUsage itself.
+                stream_usage = StreamUsage(
+                    provider=provider,
+                    model=chat_request.model,
+                    cumulative=provider == "x-ai",
+                )
                 for chunk in chunks_iter:
                     # --- Text content ---
                     if chunk.content:
@@ -777,26 +785,24 @@ def _create_streaming_response(
                                 yield f"data: {json.dumps(data)}\n\n"
 
                     # --- Usage metadata ---
-                    # LangChain emits usage deltas for most providers, so those
-                    # are accumulated. xAI exposes cumulative snapshots instead,
-                    # which are handled separately below.
+                    # Increments are summed and running totals keep the latest;
+                    # StreamUsage decides which this provider sends.
                     chunk_usage = extract_usage(chunk)
                     if chunk_usage:
-                        normalized_chunk_usage = {
-                            "input_tokens": chunk_usage["prompt_tokens"],
-                            "output_tokens": chunk_usage["completion_tokens"],
-                            "total_tokens": chunk_usage["total_tokens"],
-                            "reasoning": chunk_usage.get("reasoning_tokens", 0),
-                        }
-                        if provider == "x-ai":
-                            # xAI sends cumulative usage snapshots. Keep the
-                            # latest one instead of summing every chunk.
-                            final_usage = normalized_chunk_usage
-                        else:
-                            if final_usage is None:
-                                final_usage = {}
-                            for key, value in normalized_chunk_usage.items():
-                                final_usage[key] = final_usage.get(key, 0) + value
+                        stream_usage.add(
+                            {
+                                "input_tokens": chunk_usage["prompt_tokens"],
+                                "output_tokens": chunk_usage["completion_tokens"],
+                                "total_tokens": chunk_usage["total_tokens"],
+                                "reasoning": chunk_usage.get("reasoning_tokens", 0),
+                            }
+                        )
+
+                # The image and structured-output paths stream no chunks and
+                # already set final_usage; keep theirs.
+                streamed_usage = stream_usage.result()
+                if streamed_usage is not None:
+                    final_usage = streamed_usage
 
                 # Flush buffered tool calls for OpenAI/Anthropic
                 if buffer_tool_calls and buffered_tool_calls:

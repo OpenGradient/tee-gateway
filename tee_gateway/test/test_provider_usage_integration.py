@@ -99,16 +99,28 @@ class _FixedPriceFeed:
         return Decimal("0.20")
 
 
+# Long enough a reply to stream dozens of chunks, so a provider that reports
+# running usage totals on every chunk (summed, they bill the prompt once per
+# chunk) shows up as a prompt count far above _MAX_PROMPT_TOKENS. A one-word
+# reply streams too few chunks for that to show.
+_CHAT_PROMPT = "Count from 1 to 40, one number per line, and write nothing else."
+
+# What a one-sentence prompt can legitimately count as, with room for the
+# chat template and any system preamble a provider adds. Dozens of chunks of
+# summed running totals land well above it.
+_MAX_PROMPT_TOKENS = 400
+
+
 def _chat_request(*, model: str, stream: bool) -> CreateChatCompletionRequest:
     return CreateChatCompletionRequest(
         model=model,
         messages=[
             ChatCompletionRequestUserMessage(
                 role="user",
-                content="Reply with exactly: OK",
+                content=_CHAT_PROMPT,
             )
         ],
-        max_tokens=512,
+        max_tokens=1024,
         temperature=0,
         stream=stream,
     )
@@ -153,6 +165,13 @@ def _assert_usage_and_cost(test: unittest.TestCase, response: dict, model: str) 
     usage = cast(dict[str, Any], response.get("usage"))
     test.assertIsInstance(usage, dict, response)
     test.assertGreater(usage["prompt_tokens"], 0)
+    test.assertLessEqual(
+        usage["prompt_tokens"],
+        _MAX_PROMPT_TOKENS,
+        "Billed prompt tokens far exceed the prompt: the provider probably "
+        "reports running usage totals that are being summed. Add it to the "
+        "cumulative-usage providers in llm_backend.",
+    )
     test.assertGreater(usage["completion_tokens"], 0)
     test.assertGreaterEqual(
         usage["total_tokens"],

@@ -17,6 +17,7 @@ The repo must provide a stable AWS Nitro PCR when the code doesn't change in ord
 │   ├── image_generation.py  # Endpoint-based image gen (/images/generations): request shaping, URL→inline-bytes, signed responses
 │   ├── tee_manager.py       # TEE key generation, nitriding registration, response signing
 │   ├── web_search.py        # In-enclave web search: Exa client, execution, result formatting
+│   ├── stream_usage.py      # Totals streamed usage: sums increments, keeps running totals, detects which
 │   ├── model_registry.py    # Model config and per-token pricing
 │   ├── definitions.py       # On-chain addresses, network IDs, payment amounts
 │   ├── facilitator_api.py   # x402 facilitator API client

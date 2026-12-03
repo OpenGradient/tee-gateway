@@ -994,6 +994,7 @@ class TestTemperatureOmission(unittest.TestCase):
                 google_api_key="test-google-key",
                 xai_api_key="test-xai-key",
                 moonshot_api_key="test-moonshot-key",
+                refuseless_api_key="test-refuseless-key",
                 openrouter_api_key="test-openrouter-key",
             )
         )
@@ -1107,6 +1108,7 @@ class TestReasoningEffortTranslation(unittest.TestCase):
                 openrouter_api_key="test-openrouter-key",
                 moonshot_api_key="test-moonshot-key",
                 nearai_api_key="test-nearai-key",
+                refuseless_api_key="test-refuseless-key",
             )
         )
 
@@ -1139,8 +1141,9 @@ class TestReasoningEffortTranslation(unittest.TestCase):
             {"order": ["together"], "allow_fallbacks": False},
         )
 
-    def test_moonshot_maps_to_its_three_levels(self):
-        # Kimi K3 takes low/high/max only and cannot turn thinking off.
+    def test_refuseless_kimi_maps_to_its_three_levels(self):
+        # Kimi K3 takes low/high/max only and cannot turn thinking off; the
+        # abliterated weights on Refuseless keep those levels.
         for sent, expected in (
             ("none", "low"),
             ("low", "low"),
@@ -1151,10 +1154,29 @@ class TestReasoningEffortTranslation(unittest.TestCase):
                 model = get_chat_model_cached("kimi-k3.1-pro", 0.0, 1024, False, sent)
                 self.assertEqual(model._default_params["reasoning_effort"], expected)
 
-    def test_moonshot_omitted_sends_nothing(self):
+    def test_refuseless_deepseek_fast_keeps_none(self):
+        # DeepSeek on Refuseless takes DeepSeek's levels, not Kimi's: "none"
+        # turns thinking off rather than becoming "low".
+        for sent, expected in (
+            ("none", "none"),
+            ("low", "low"),
+            ("medium", "high"),
+            ("high", "high"),
+        ):
+            with self.subTest(sent=sent):
+                model = get_chat_model_cached(
+                    "deepseek-v4.1-flash-abliterated-fast", 0.7, 1024, False, sent
+                )
+                self.assertEqual(model._default_params["reasoning_effort"], expected)
+                self.assertEqual(
+                    str(model.openai_api_base), "https://api.refuseless.com/v1"
+                )
+                self.assertEqual(model.temperature, 0.7)
+
+    def test_refuseless_kimi_omitted_sends_nothing(self):
         model = get_chat_model_cached("kimi-k3.1-pro", 0.0, 1024)
-        self.assertEqual(model.model_name, "kimi-k3.1-pro")
-        self.assertEqual(str(model.openai_api_base), "https://api.moonshot.ai/v1")
+        self.assertEqual(model.model_name, "kimi-k3.1-pro-abliterated")
+        self.assertEqual(str(model.openai_api_base), "https://api.refuseless.com/v1")
         self.assertIsNone(model.temperature)
         self.assertNotIn("reasoning_effort", model._default_params)
         self.assertNotIn("temperature", model._default_params)

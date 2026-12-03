@@ -760,16 +760,41 @@ class TestModelRegistry(unittest.TestCase):
         self.assertEqual(cfg, get_model_config("tencent/hy3"))
         self.assertEqual(cfg, get_model_config("tencent/hy3:floor"))
 
-    def test_kimi_k3_1_pro_resolves(self):
-        cfg = get_model_config("kimi-k3.1-pro")
-        self.assertEqual(cfg.provider, "moonshot")
-        self.assertEqual(cfg.api_name, "kimi-k3.1-pro")
-        self.assertEqual(cfg.input_price_usd, Decimal("0.000002"))
-        self.assertEqual(cfg.output_price_usd, Decimal("0.00001"))
+    def test_kimi_k3_1_pro_abliterated_resolves(self):
+        cfg = get_model_config("kimi-k3.1-pro-abliterated")
+        self.assertEqual(cfg.provider, "refuseless")
+        self.assertEqual(cfg.api_name, "kimi-k3.1-pro-abliterated")
+        self.assertEqual(cfg.input_price_usd, Decimal("0.0000015"))
+        self.assertEqual(cfg.output_price_usd, Decimal("0.000003"))
         self.assertFalse(cfg.supports_temperature)
-        self.assertEqual(cfg, get_model_config("kimi-k3-1-pro"))
-        self.assertEqual(cfg, get_model_config("kimi-3.1-pro"))
-        self.assertEqual(cfg, get_model_config("moonshotai/kimi-k3.1-pro"))
+        self.assertEqual(cfg, get_model_config("kimi-k3-1-pro-abliterated"))
+        self.assertEqual(cfg, get_model_config("moonshotai/kimi-k3.1-pro-abliterated"))
+
+    def test_deepseek_v4_1_flash_abliterated_fast_resolves(self):
+        cfg = get_model_config("deepseek-v4.1-flash-abliterated-fast")
+        self.assertEqual(cfg.provider, "refuseless")
+        self.assertEqual(cfg.api_name, "deepseek-v4.1-flash-abliterated-fast")
+        self.assertEqual(cfg.input_price_usd, Decimal("0.00000012"))
+        self.assertEqual(cfg.output_price_usd, Decimal("0.00000045"))
+        self.assertTrue(cfg.supports_temperature)
+        self.assertEqual(cfg, get_model_config("deepseek-v4-1-flash-abliterated-fast"))
+        # The plain name stays on NEAR AI.
+        self.assertEqual(
+            get_model_config("deepseek-v4.1-flash-abliterated").provider, "nearai"
+        )
+
+    def test_stock_kimi_k3_1_pro_names_resolve_to_abliterated(self):
+        # The abliterated model replaced Moonshot's stock K3.1 Pro, so clients
+        # still sending the stock names are served (and billed) by Refuseless.
+        cfg = get_model_config("kimi-k3.1-pro-abliterated")
+        for name in (
+            "kimi-k3.1-pro",
+            "kimi-k3-1-pro",
+            "kimi-3.1-pro",
+            "moonshotai/kimi-k3.1-pro",
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(get_model_config(name), cfg)
 
     def test_deepseek_v4_1_flash_abliterated_resolves(self):
         cfg = get_model_config("deepseek-v4.1-flash-abliterated")
@@ -1424,11 +1449,22 @@ class TestCalculateSessionCostOPG(unittest.TestCase):
             5_500_000_000_000_000,
         )
 
-    def test_kimi_k3_1_pro_cost(self):
-        # 1000*0.000002 + 500*0.00001 = 0.002 + 0.005 = 0.007 USD
+    def test_kimi_k3_1_pro_abliterated_cost(self):
+        # 1000*0.0000015 + 500*0.000003 = 0.0015 + 0.0015 = 0.003 USD
+        self.assertEqual(
+            self._calc("kimi-k3.1-pro-abliterated", 1000, 500),
+            3_000_000_000_000_000,
+        )
         self.assertEqual(
             self._calc("kimi-k3.1-pro", 1000, 500),
-            7_000_000_000_000_000,
+            3_000_000_000_000_000,
+        )
+
+    def test_deepseek_v4_1_flash_abliterated_fast_cost(self):
+        # 1000*0.00000012 + 500*0.00000045 = 0.00012 + 0.000225 = 0.000345 USD
+        self.assertEqual(
+            self._calc("deepseek-v4.1-flash-abliterated-fast", 1000, 500),
+            345_000_000_000_000,
         )
 
     def test_deepseek_v4_1_flash_abliterated_cost(self):

@@ -565,9 +565,6 @@ def get_chat_model_cached(
             http_client=refuseless_http_client,
             api_key=SecretStr(config.refuseless_api_key),
             base_url=REFUSELESS_BASE_URL,
-            # Per model family: Kimi K3.1 Pro abliterated keeps Kimi's
-            # low/high/max levels, so it takes Moonshot's translation; DeepSeek
-            # V4.1 Flash abliterated has DeepSeek's levels, like NEAR's.
             reasoning_effort=(
                 _refuseless_effort(api_name).get(reasoning_effort, reasoning_effort)
                 if reasoning_effort is not None
@@ -594,19 +591,11 @@ REASONING_EFFORTS = ("none", "low", "medium", "high")
 # "none" to its lowest, "medium" up to "high". low and high pass through.
 _MOONSHOT_REASONING_EFFORT: dict[str, str] = {"none": "low", "medium": "high"}
 
-# DeepSeek V4.1 on NEAR AI (the provider's only registered model) takes none,
-# low and high, but answers "medium" with a 400 (its levels are low, high,
-# xhigh and max), so "medium" goes up to "high". The rest pass through.
 _NEARAI_REASONING_EFFORT: dict[str, str] = {"medium": "high"}
 
 
 def _refuseless_effort(api_name: str) -> dict[str, str]:
-    """The reasoning_effort translation for a Refuseless model.
-
-    Kimi takes Moonshot's (no "none" or "medium"). DeepSeek V4.1 takes NEAR's:
-    "none" and "high" were accepted live; "medium" wasn't tried on Refuseless
-    and is sent as "high", as DeepSeek's levels have no medium.
-    """
+    """The reasoning_effort translation for a Refuseless model."""
     if api_name.startswith("kimi-"):
         return _MOONSHOT_REASONING_EFFORT
     return _NEARAI_REASONING_EFFORT

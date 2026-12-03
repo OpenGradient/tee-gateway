@@ -1321,19 +1321,20 @@ class SupportedModel(Enum):
     )
 
     # ── Refuseless (OpenAI-compatible) ──────────────────────────────────
-    # DeepSeek V4.1 Flash abliterated, Refuseless's fast serving of it: 1M
-    # context, a reasoning model that thinks far less than NEAR's at the same
-    # effort and streams ~170 tok/s against NEAR's ~95 (measured with
-    # scripts/compare_deepseek_speed.py). $0.12 in / $0.45 out per MTok, as
-    # refuseless.com/models lists it; its $0.025 cached-input rate isn't
-    # modelled, so cached input bills at the full input rate. temperature and
-    # reasoning_effort "none" and "high" were accepted by the live API, so no
-    # restriction flags.
+    # DeepSeek V4.1 Flash abliterated, fast serving.
     DEEPSEEK_V4_1_FLASH_ABLITERATED_FAST = ModelConfig(
         provider="refuseless",
         api_name="deepseek-v4.1-flash-abliterated-fast",
         input_price_usd=Decimal("0.00000012"),
         output_price_usd=Decimal("0.00000045"),
+    )
+
+    # DeepSeek V4.1 Flash abliterated.
+    DEEPSEEK_V4_1_FLASH_ABLITERATED_REFUSELESS = ModelConfig(
+        provider="refuseless",
+        api_name="deepseek-v4.1-flash-abliterated",
+        input_price_usd=Decimal("0.0000003"),
+        output_price_usd=Decimal("0.0000012"),
     )
 
     # Kimi K3.1 Pro abliterated — Moonshot's open-weight multimodal reasoning
@@ -1681,10 +1682,11 @@ _MODEL_LOOKUP: dict[str, SupportedModel] = {
     "ep-20260803211658-fwpzs": SupportedModel.GLM_5_2,
     "glm-image": SupportedModel.GLM_IMAGE,
     # Refuseless. The stock kimi-k3.1-pro names resolve to the abliterated
-    # model, which replaced Moonshot's. The plain deepseek-v4.1-flash-abliterated
-    # names stay on NEAR AI (below); only the -fast names come here.
+    # model, which replaced Moonshot's.
     "deepseek-v4.1-flash-abliterated-fast": SupportedModel.DEEPSEEK_V4_1_FLASH_ABLITERATED_FAST,
     "deepseek-v4-1-flash-abliterated-fast": SupportedModel.DEEPSEEK_V4_1_FLASH_ABLITERATED_FAST,
+    "deepseek-v4.1-flash-abliterated-refuseless": SupportedModel.DEEPSEEK_V4_1_FLASH_ABLITERATED_REFUSELESS,
+    "deepseek-v4-1-flash-abliterated-refuseless": SupportedModel.DEEPSEEK_V4_1_FLASH_ABLITERATED_REFUSELESS,
     "kimi-k3.1-pro-abliterated": SupportedModel.KIMI_K3_1_PRO_ABLITERATED,
     "kimi-k3-1-pro-abliterated": SupportedModel.KIMI_K3_1_PRO_ABLITERATED,
     "moonshotai/kimi-k3.1-pro-abliterated": SupportedModel.KIMI_K3_1_PRO_ABLITERATED,

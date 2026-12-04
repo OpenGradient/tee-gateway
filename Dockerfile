@@ -73,15 +73,16 @@ COPY --from=builder /bin/start.sh /bin/start.sh
 COPY --from=ghcr.io/astral-sh/uv:0.7.3@sha256:87a04222b228501907f487b338ca6fc1514a93369bfce6930eb06c8d576e58a4 /uv /usr/local/bin/uv
 
 # Install Python dependencies from lockfile (exact versions + hashes)
-COPY pyproject.toml uv.lock /app/
+# --chown=0:0 on every COPY from the build context
+COPY --chown=0:0 pyproject.toml uv.lock /app/
 ENV PYTHONDONTWRITEBYTECODE=1
 RUN cd /app && uv sync --frozen --no-dev --no-install-project && uv cache clean
  
 # Prepend the venv bin directory so python3/pip resolve to the venv
 ENV PATH="/app/.venv/bin:$PATH"
 
-# Copy the tee_gateway package
-COPY tee_gateway /app/tee_gateway
+# Copy the tee_gateway package (root-owned whoever builds; see above)
+COPY --chown=0:0 tee_gateway /app/tee_gateway
 
 # Set working directory to /app so `python -m tee_gateway` resolves correctly
 WORKDIR /app

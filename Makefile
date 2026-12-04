@@ -40,6 +40,11 @@ $(image_tar): $(image_inputs)
 		--build-arg TARGETARCH=$(ARCH) \
 		--custom-platform linux/$(ARCH)
 
+# Build the EIF without starting it (restart-tee.sh builds before it stops
+# the running enclave).
+.PHONY: eif
+eif: $(image_eif)
+
 $(image_eif): $(image_tar)
 	docker load -i $<
 	nitro-cli build-enclave \

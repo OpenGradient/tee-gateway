@@ -5,33 +5,29 @@ usage() {
   cat <<'USAGE'
 Usage: scripts/restart-tee.sh [options]
 
-The new image (and its EIF) is built while the old enclave keeps serving;
-the old enclave is only stopped once the build is done.
+No options are needed. The new image and EIF are built while the old
+enclave keeps serving; the old enclave is stopped only after the build, and
+after a 30 second wait so requests still running on it can finish.
 
 Options:
   --no-clean            Skip make clean before make image.
   --no-build            Skip make clean/make image and only restart.
   --no-health           Skip make health after start.
-  --drain-seconds N     After building, wait N seconds before stopping the old
-                        enclave, so requests still pinned to it can finish.
-                        Disable this TEE in the registry (disableTEE) first;
-                        the script prints its tee_id. Default: 30;
-                        0 skips the wait.
+  --drain-seconds N     Seconds to wait after the build before stopping the
+                        old enclave. Default: 30. 0 stops it right away.
   --min-free-gb GB      Require at least this much free disk before build/run. Default: 20.
   --follow              Tail nohup.out after starting.
   -h, --help            Show this help.
 
 Rollout (one host at a time):
-  1. disableTEE(<this host's tee_id>) in the registry.
-  2. scripts/restart-tee.sh (drains 30s after the build by default)
-  3. Register the new TEE it prints and wait until isTEEActive, then move on
-     to the next host.
-
-Examples:
-  scripts/restart-tee.sh
-  scripts/restart-tee.sh --drain-seconds 0
-  scripts/restart-tee.sh --follow
-  scripts/restart-tee.sh --no-build
+  1. Run scripts/restart-tee.sh. It first prints the running enclave's tee_id.
+  2. While it builds, disable that tee_id in the registry:
+       ./tee-cli tee disable <tee_id>
+  3. After the build it waits 30 seconds, stops the old enclave, starts the
+     new one and prints the new tee_id.
+  4. Register the new TEE and wait until `./tee-cli tee active` lists it,
+     then move on to the next host:
+       ./tee-cli tee register --enclave-host <host ip>
 USAGE
 }
 
@@ -177,6 +173,7 @@ git status --short --branch
 old_tee_id="$(current_tee_id)"
 if [ -n "$old_tee_id" ]; then
   log "Running enclave's tee_id: $old_tee_id"
+  log "Disable it in the registry while this builds: ./tee-cli tee disable $old_tee_id"
 else
   log "No running enclave answered /signing-key"
 fi
@@ -200,9 +197,9 @@ log "Building EIF (old enclave keeps serving)"
 make eif
 
 if [ "$DRAIN_SECONDS" -gt 0 ]; then
-  log "Draining for ${DRAIN_SECONDS}s before stopping the old enclave."
+  log "Waiting ${DRAIN_SECONDS}s so requests running on the old enclave can finish."
   if [ -n "$old_tee_id" ]; then
-    log "TEE $old_tee_id must already be disabled in the registry (disableTEE); otherwise new requests keep arriving."
+    log "TEE $old_tee_id should be disabled in the registry by now; if it is not, new requests keep arriving."
   fi
   remaining="$DRAIN_SECONDS"
   while [ "$remaining" -gt 0 ]; do
@@ -263,7 +260,7 @@ nitro-cli describe-enclaves || true
 new_tee_id="$(current_tee_id)"
 if [ -n "$new_tee_id" ]; then
   log "New enclave's tee_id: $new_tee_id"
-  log "Register it in the registry and wait until isTEEActive before restarting the next host."
+  log "Register it (./tee-cli tee register --enclave-host <host ip>) and wait until ./tee-cli tee active lists it before restarting the next host."
 fi
 
 log "Restart complete. Logs: $REPO_DIR/nohup.out"

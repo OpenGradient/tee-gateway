@@ -770,6 +770,15 @@ class TestModelRegistry(unittest.TestCase):
         self.assertEqual(cfg, get_model_config("kimi-k3-1-pro-abliterated"))
         self.assertEqual(cfg, get_model_config("moonshotai/kimi-k3.1-pro-abliterated"))
 
+    def test_qwen4_35b_abliterated_resolves(self):
+        cfg = get_model_config("qwen4-35b-abliterated")
+        self.assertEqual(cfg.provider, "refuseless")
+        self.assertEqual(cfg.api_name, "qwen4-35b-abliterated")
+        self.assertEqual(cfg.input_price_usd, Decimal("0.00000005"))
+        self.assertEqual(cfg.output_price_usd, Decimal("0.00000016"))
+        self.assertTrue(cfg.supports_temperature)
+        self.assertEqual(cfg, get_model_config("qwen-4-35b-abliterated"))
+
     def test_deepseek_v4_1_flash_abliterated_fast_resolves(self):
         cfg = get_model_config("deepseek-v4.1-flash-abliterated-fast")
         self.assertEqual(cfg.provider, "refuseless")
@@ -1465,6 +1474,13 @@ class TestCalculateSessionCostOPG(unittest.TestCase):
         self.assertEqual(
             self._calc("kimi-k3.1-pro", 1000, 500),
             3_000_000_000_000_000,
+        )
+
+    def test_qwen4_35b_abliterated_cost(self):
+        # 1000*0.00000005 + 500*0.00000016 = 0.00005 + 0.00008 = 0.00013 USD
+        self.assertEqual(
+            self._calc("qwen4-35b-abliterated", 1000, 500),
+            130_000_000_000_000,
         )
 
     def test_deepseek_v4_1_flash_abliterated_fast_cost(self):

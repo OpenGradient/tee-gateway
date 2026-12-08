@@ -1028,6 +1028,17 @@ class TestTemperatureOmission(unittest.TestCase):
         self.assertIsNone(model.temperature)
         self.assertIsNone(model._prepare_params(stop=None).temperature)
 
+    def test_gemini_image_model_omits_temperature(self):
+        """The inline-image Google path builds its own client and must clear
+        temperature the same way."""
+        model = get_chat_model_cached("gemini-nano-banana-3", 0.0, 1024)
+        self.assertIsNone(model.temperature)
+        self.assertIsNone(model._prepare_params(stop=None).temperature)
+
+    def test_gemini_image_model_keeps_temperature(self):
+        model = get_chat_model_cached("gemini-nano-banana-2.1", 0.0, 1024)
+        self.assertEqual(model.temperature, 0.0)
+
     def test_temperature_supporting_model_keeps_it(self):
         model = get_chat_model_cached("gpt-4.1", 0.0, 1024)
         self.assertEqual(model.temperature, 0.0)

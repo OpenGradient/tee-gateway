@@ -31,6 +31,7 @@ SEEDREAM = "seedream-4.0"
 SEEDREAM_5_LITE = "seedream-5.0-lite"
 SEEDANCE = "seedance-4.5"
 SEEDANCE_5 = "seedance-5.0"
+SEEDREAM_5_5 = "seedream-5.5"
 GLM_IMAGE = "glm-image"
 GPT_IMAGE = "gpt-image-2"
 QWEN_IMAGE = "qwen-image-3.0-pro"
@@ -282,6 +283,35 @@ class TestGenerateImages(unittest.TestCase):
         default = self._seedance_5_payload(aspect_ratio="16:9")
         high = self._seedance_5_payload(aspect_ratio="16:9", resolution="2K")
         self.assertEqual(default["size"], "2048x1152")
+        self.assertEqual(high["size"], "2560x1440")
+
+    def test_seedream_5_5_payload_omits_fields_the_api_rejects(self):
+        # ModelArk's image API: Seedream 5.5 does not support
+        # sequential_image_generation or streaming output, so neither is sent.
+        client = MagicMock()
+        client.post.return_value = _mock_response([{"url": "https://cdn/img.jpg"}])
+        with (
+            patch.object(llm_backend, "bytedance_http_client", client),
+            patch.object(
+                image_generation,
+                "_fetch_url_as_data_uri",
+                return_value="data:image/jpeg;base64,RkVUQ0hFRA==",
+            ),
+        ):
+            images, count = generate_images(SEEDREAM_5_5, "a black hole", n=1)
+            generate_images(
+                SEEDREAM_5_5, "a black hole", aspect_ratio="16:9", resolution="2K"
+            )
+
+        self.assertEqual(count, 1)
+        self.assertEqual(images, ["data:image/jpeg;base64,RkVUQ0hFRA=="])
+        default, high = (c.kwargs["json"] for c in client.post.call_args_list)
+        self.assertEqual(default["model"], "ep-20261208231145-qrvv2")
+        self.assertEqual(default["response_format"], "url")
+        self.assertFalse(default["watermark"])
+        self.assertEqual(default["size"], "1.5K")
+        for field in ("sequential_image_generation", "stream", "n"):
+            self.assertNotIn(field, default)
         self.assertEqual(high["size"], "2560x1440")
 
     def test_invalid_resolution_is_rejected_before_provider_call(self):
@@ -1444,6 +1474,22 @@ class TestPerImageBilling(unittest.TestCase):
         for kwargs, expected in cases:
             with self.subTest(**kwargs):
                 cost = compute_session_cost(QWEN_IMAGE, usage, image_count=1, **kwargs)
+                self.assertEqual(cost.cost_usd, expected)
+
+    def test_seedream_5_5_tiers_and_reference_images_are_billed(self):
+        # ModelArk: $0.020 at <= 1.5K, $0.035 at 2K, plus $0.008 per input image.
+        usage = self._zero_usage()
+        cases = [
+            ({}, Decimal("0.02")),
+            ({"resolution": "2K"}, Decimal("0.035")),
+            ({"reference_count": 2}, Decimal("0.036")),
+            ({"resolution": "2K", "reference_count": 1}, Decimal("0.043")),
+        ]
+        for kwargs, expected in cases:
+            with self.subTest(**kwargs):
+                cost = compute_session_cost(
+                    SEEDREAM_5_5, usage, image_count=1, **kwargs
+                )
                 self.assertEqual(cost.cost_usd, expected)
 
     def test_krea_3_references_are_billed_at_the_tier_output_price(self):

@@ -700,6 +700,47 @@ class TestModelRegistry(unittest.TestCase):
             get_model_config("seedream-5.0-lite"),
         )
 
+    def test_seedream_5_5_resolves(self):
+        cfg = get_model_config("seedream-5.5")
+        self.assertEqual(cfg.provider, "bytedance")
+        self.assertEqual(cfg.api_name, "ep-20261208231145-qrvv2")
+        self.assertTrue(cfg.image_generation)
+        # ModelArk prices Seedream 5.5 by pixel count: $0.020 up to 2.6 MP
+        # (the "1.5K" tier, the default), $0.035 up to 4.6 MP ("2K"), and
+        # $0.008 per input image.
+        self.assertEqual(cfg.per_image_price_usd, Decimal("0.02"))
+        self.assertEqual(cfg.per_reference_image_price_usd, Decimal("0.008"))
+        self.assertEqual(cfg.image_default_resolution, "1.5K")
+        self.assertEqual(
+            {k: t.per_image_price_usd for k, t in cfg.image_resolutions.items()},
+            {"1.5K": Decimal("0.02"), "2K": Decimal("0.035")},
+        )
+        # The API rejects both fields outright.
+        self.assertNotIn("sequential_image_generation", cfg.image_extra_params)
+        self.assertNotIn("stream", cfg.image_extra_params)
+
+    def test_seedream_5_5_aliases_resolve(self):
+        for alias in (
+            "seedream-5-5",
+            "dola-seedream-5-5-261028",
+            "ep-20261208231145-qrvv2",
+        ):
+            with self.subTest(alias=alias):
+                self.assertEqual(
+                    get_model_config(alias), get_model_config("seedream-5.5")
+                )
+
+    def test_seedream_5_5_sizes_stay_within_their_billed_tier(self):
+        # ModelArk's price lines: 1536^2 x 1.05^2 and 2048^2 x 1.05^2 pixels.
+        lines = {"1.5K": (921_600, 2_601_123), "2K": (2_601_124, 4_624_220)}
+        cfg = get_model_config("seedream-5.5")
+        for tier_name, (low, high) in lines.items():
+            for ratio, size in cfg.image_resolutions[tier_name].aspect_ratios.items():
+                with self.subTest(tier=tier_name, ratio=ratio):
+                    w, h = (int(v) for v in size.split("x"))
+                    self.assertGreaterEqual(w * h, low)
+                    self.assertLessEqual(w * h, high)
+
     def test_seedance_5_0_resolves(self):
         cfg = get_model_config("seedance-5.0")
         self.assertEqual(cfg.provider, "bytedance")

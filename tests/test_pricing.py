@@ -108,6 +108,18 @@ class TestModelRegistry(unittest.TestCase):
         self.assertTrue(cfg.image_output)
         self.assertEqual(cfg.image_output_price_usd, Decimal("0.00003"))
 
+    def test_gemini_nano_banana_3_resolves(self):
+        cfg = get_model_config("gemini-nano-banana-3")
+        self.assertEqual(cfg.provider, "google")
+        self.assertEqual(cfg.api_name, "gemini-nano-banana-3")
+        self.assertEqual(cfg.input_price_usd, Decimal("0.0000015"))
+        # Output is dual-rate: text/thinking at output_price_usd, images at
+        # image_output_price_usd ($7.50 vs $30 per MTok).
+        self.assertEqual(cfg.output_price_usd, Decimal("0.0000075"))
+        self.assertTrue(cfg.image_output)
+        self.assertEqual(cfg.image_output_price_usd, Decimal("0.00003"))
+        self.assertFalse(cfg.supports_temperature)
+
     def test_claude_sonnet_5_5_resolves(self):
         cfg = get_model_config("claude-sonnet-5-5")
         self.assertEqual(cfg.provider, "anthropic")
@@ -1355,6 +1367,12 @@ class TestCalculateSessionCostOPG(unittest.TestCase):
         cost = self._calc("gemini-3.8-flash", 1000, 500)
         self.assertEqual(cost, _expected_cost_opg("gemini-3.8-flash", 1000, 500))
         self.assertEqual(cost, 2_625_000_000_000_000)
+
+    def test_gemini_nano_banana_3_cost(self):
+        # With no text/image split in the usage, the whole completion is billed
+        # at the image rate: 1000*0.0000015 + 500*0.00003 = 0.0165 USD.
+        cost = self._calc("gemini-nano-banana-3", 1000, 500)
+        self.assertEqual(cost, 16_500_000_000_000_000)
 
     def test_gemini_4_neon_cost(self):
         cost = self._calc("gemini-4-neon", 1000, 500)

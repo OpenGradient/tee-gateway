@@ -328,15 +328,19 @@ def get_chat_model_cached(
 
         # Image-generation models return images inline and do not support the
         # thinking budget; ask for both TEXT and IMAGE modalities so the model
-        # may caption alongside the generated image.
+        # may caption alongside the generated image. Temperature is omitted the
+        # same way as on the text path below.
         if cfg.image_output:
-            return ChatGoogleGenerativeAI(
+            image_llm = ChatGoogleGenerativeAI(
                 model=api_name,
                 google_api_key=config.google_api_key,
-                temperature=effective_temp,
+                **({} if effective_temp is None else {"temperature": effective_temp}),
                 max_output_tokens=max_tokens,
                 response_modalities=[Modality.TEXT, Modality.IMAGE],
             )
+            if effective_temp is None:
+                image_llm.temperature = None  # type: ignore[assignment]
+            return image_llm
 
         # Unlike the other langchain-<provider> packages, langchain-google-genai
         # types `temperature` as a plain float (default 0.7) and rejects None at

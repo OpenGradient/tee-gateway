@@ -887,6 +887,23 @@ class SupportedModel(Enum):
         image_output_price_usd=Decimal("0.00003"),
         image_aspect_ratios=_GEMINI_IMAGE_ASPECT_RATIOS,
     )
+    # Native image generation ("nano banana 3"), successor to Nano Banana 2.1
+    # (stable, December 2026): adds 8K output, alpha transparency and layer
+    # decomposition. Priced exactly as 2.1: input (text/image/video) $1.50/MTok,
+    # text/thinking output $7.50/MTok, image output $30/MTok ($0.0336/0.0504/
+    # 0.113/0.3402 per 1K/2K/4K/8K image) (aistudio.google.com/docs/pricing).
+    # Its model page lists no sampling parameters at all, so temperature is
+    # omitted rather than risked: a rejected field would fail every request.
+    GEMINI_NANO_BANANA_3 = ModelConfig(
+        provider="google",
+        api_name="gemini-nano-banana-3",
+        input_price_usd=Decimal("0.0000015"),
+        output_price_usd=Decimal("0.0000075"),
+        supports_temperature=False,
+        image_output=True,
+        image_output_price_usd=Decimal("0.00003"),
+        image_aspect_ratios=_GEMINI_IMAGE_ASPECT_RATIOS,
+    )
     GEMINI_3_5_FLASH = ModelConfig(
         provider="google",
         api_name="gemini-3.5-flash",
@@ -1660,6 +1677,7 @@ _MODEL_LOOKUP: dict[str, SupportedModel] = {
     "gemini-3.1-flash-image": SupportedModel.GEMINI_3_1_FLASH_IMAGE,
     "gemini-nano-banana-2.1": SupportedModel.GEMINI_NANO_BANANA_2_1,
     "gemini-nano-banana-2-1": SupportedModel.GEMINI_NANO_BANANA_2_1,
+    "gemini-nano-banana-3": SupportedModel.GEMINI_NANO_BANANA_3,
     "gemini-3.5-flash": SupportedModel.GEMINI_3_5_FLASH,
     "gemini-3.5-flash-lite": SupportedModel.GEMINI_3_5_FLASH_LITE,
     "gemini-3.6-flash": SupportedModel.GEMINI_3_6_FLASH,

@@ -44,8 +44,8 @@ The gateway solves this by running inside a hardware-isolated Nitro Enclave wher
 | Refuseless | qwen4-35b-abliterated, deepseek-v4.1-flash-abliterated-fast, deepseek-v4.1-flash-abliterated-refuseless, kimi-k3.1-pro-abliterated (also served for `kimi-k3.1-pro`) |
 
 Image generation: minimax-h3-image, krea-3 and qwen-image-3.0-pro (via WaveSpeed), gpt-image-2,
-gpt-image-2.6-flare, gpt-image-2.6-sunburst, gpt-image-2.5-flare, gpt-image-2.5-sunburst, gemini-2.5-flash-image,
-gemini-nano-banana-2.1, gemini-3.1-flash-image, grok-2-image, grok-imagine-image-2.0, seedream-5.5,
+gpt-image-2.6-flare, gpt-image-2.6-sunburst, gpt-image-2.5-flare, gpt-image-2.5-sunburst, gemini-nano-banana-3,
+gemini-2.5-flash-image, gemini-nano-banana-2.1, gemini-3.1-flash-image, grok-2-image, grok-imagine-image-2.0, seedream-5.5,
 seedream-4.0, seedream-5.0-lite, seedance-4.5, seedance-5.0, glm-image.
 
 Some retired models stay registered so older SDK versions keep working; see

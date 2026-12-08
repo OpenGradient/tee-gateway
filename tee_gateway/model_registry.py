@@ -1147,7 +1147,7 @@ class SupportedModel(Enum):
     # are 1K / 1.5K / 2K only), so it is not offered as a tier.
     SEEDREAM_5_5 = ModelConfig(
         provider="bytedance",
-        api_name="ep-20261208231145-qrvv2",
+        api_name="ep-20261209011115-zkd28",
         input_price_usd=Decimal("0"),
         output_price_usd=Decimal("0"),
         image_generation=True,
@@ -1708,7 +1708,7 @@ _MODEL_LOOKUP: dict[str, SupportedModel] = {
     "seedream-5.5": SupportedModel.SEEDREAM_5_5,
     "seedream-5-5": SupportedModel.SEEDREAM_5_5,
     "dola-seedream-5-5-261028": SupportedModel.SEEDREAM_5_5,
-    "ep-20261208231145-qrvv2": SupportedModel.SEEDREAM_5_5,
+    "ep-20261209011115-zkd28": SupportedModel.SEEDREAM_5_5,
     "seedream-4-0-250828": SupportedModel.SEEDREAM_4_0,
     "seedream-4.0": SupportedModel.SEEDREAM_4_0,
     "seedream-4-0": SupportedModel.SEEDREAM_4_0,

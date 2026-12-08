@@ -703,7 +703,7 @@ class TestModelRegistry(unittest.TestCase):
     def test_seedream_5_5_resolves(self):
         cfg = get_model_config("seedream-5.5")
         self.assertEqual(cfg.provider, "bytedance")
-        self.assertEqual(cfg.api_name, "ep-20261208231145-qrvv2")
+        self.assertEqual(cfg.api_name, "ep-20261209011115-zkd28")
         self.assertTrue(cfg.image_generation)
         # ModelArk prices Seedream 5.5 by pixel count: $0.020 up to 2.6 MP
         # (the "1.5K" tier, the default), $0.035 up to 4.6 MP ("2K"), and
@@ -723,7 +723,7 @@ class TestModelRegistry(unittest.TestCase):
         for alias in (
             "seedream-5-5",
             "dola-seedream-5-5-261028",
-            "ep-20261208231145-qrvv2",
+            "ep-20261209011115-zkd28",
         ):
             with self.subTest(alias=alias):
                 self.assertEqual(

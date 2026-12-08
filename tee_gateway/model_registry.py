@@ -217,6 +217,14 @@ _SEEDANCE_5_IMAGE_PARAMS: dict[str, Any] = {
     "stream": False,
 }
 
+# Seedream 5.5's API rejects both ``sequential_image_generation`` and
+# ``stream`` ("not currently supported", ModelArk image generation API), so it
+# sends neither; ``stream`` defaults to false when omitted. ``size`` comes from
+# the resolution tier, as for Seedance 5.0.
+_SEEDREAM_5_5_IMAGE_PARAMS: dict[str, Any] = {
+    "watermark": False,
+}
+
 # 2K-ish explicit dimensions for ModelArk models. The bare ``size: 2K`` config
 # remains the auto path, where ModelArk chooses the shape from the prompt or
 # reference image.
@@ -1126,6 +1134,45 @@ class SupportedModel(Enum):
         input_price_usd=Decimal("0.00000014"),
         output_price_usd=Decimal("0.00000028"),
     )
+    # Seedream 5.5 (ModelArk dola-seedream-5-5-261028) image generation via a
+    # ModelArk deployment endpoint. Returns hosted URLs (fetched and inlined by
+    # the gateway), takes up to 10 references, and has its own param set (see
+    # ``_SEEDREAM_5_5_IMAGE_PARAMS``).
+    #
+    # BytePlus bills it by output pixel count (ModelArk pricing page):
+    # $0.020/image at <= 2,601,123.84 px (1536^2 x 1.05^2, "1.5K"), $0.035 at
+    # <= 4,624,220.16 px (2048^2 x 1.05^2, "2K"), $0.079 above (up to 2880^2),
+    # plus $0.008 per input image. Every size in the 1.5K / 2K tables sits
+    # under its tier's line. The $0.079 band has no ``size`` keyword (presets
+    # are 1K / 1.5K / 2K only), so it is not offered as a tier.
+    SEEDREAM_5_5 = ModelConfig(
+        provider="bytedance",
+        api_name="ep-20261208231145-qrvv2",
+        input_price_usd=Decimal("0"),
+        output_price_usd=Decimal("0"),
+        image_generation=True,
+        per_image_price_usd=Decimal("0.02"),
+        per_reference_image_price_usd=Decimal("0.008"),
+        image_response_format="url",
+        image_send_n=False,
+        image_supports_reference=True,
+        image_extra_params=_SEEDREAM_5_5_IMAGE_PARAMS,
+        image_aspect_ratios=_BYTEDANCE_1_5K_ASPECT_SIZES,
+        image_aspect_ratio_param="size",
+        image_resolutions={
+            "1.5K": ImageResolutionTier(
+                per_image_price_usd=Decimal("0.02"),
+                aspect_ratios=_BYTEDANCE_1_5K_ASPECT_SIZES,
+                extra_params={"size": "1.5K"},
+            ),
+            "2K": ImageResolutionTier(
+                per_image_price_usd=Decimal("0.035"),
+                aspect_ratios=_BYTEDANCE_2K_ASPECT_SIZES,
+                extra_params={"size": "2K"},
+            ),
+        },
+        image_default_resolution="1.5K",
+    )
     # Seedream 4.0 image generation via ModelArk's OpenAI-compatible
     # /images/generations endpoint. Billed at a flat $0.03 per generated image;
     # token prices unused.
@@ -1658,6 +1705,10 @@ _MODEL_LOOKUP: dict[str, SupportedModel] = {
     "dola-seed-2-0-mini": SupportedModel.DOLA_SEED_2_0_MINI,
     "deepseek-v4-flash-260425": SupportedModel.DEEPSEEK_V4_FLASH,
     "deepseek-v4-flash": SupportedModel.DEEPSEEK_V4_FLASH,
+    "seedream-5.5": SupportedModel.SEEDREAM_5_5,
+    "seedream-5-5": SupportedModel.SEEDREAM_5_5,
+    "dola-seedream-5-5-261028": SupportedModel.SEEDREAM_5_5,
+    "ep-20261208231145-qrvv2": SupportedModel.SEEDREAM_5_5,
     "seedream-4-0-250828": SupportedModel.SEEDREAM_4_0,
     "seedream-4.0": SupportedModel.SEEDREAM_4_0,
     "seedream-4-0": SupportedModel.SEEDREAM_4_0,

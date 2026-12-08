@@ -306,7 +306,7 @@ class TestGenerateImages(unittest.TestCase):
         self.assertEqual(count, 1)
         self.assertEqual(images, ["data:image/jpeg;base64,RkVUQ0hFRA=="])
         default, high = (c.kwargs["json"] for c in client.post.call_args_list)
-        self.assertEqual(default["model"], "ep-20261208231145-qrvv2")
+        self.assertEqual(default["model"], "ep-20261209011115-zkd28")
         self.assertEqual(default["response_format"], "url")
         self.assertFalse(default["watermark"])
         self.assertEqual(default["size"], "1.5K")

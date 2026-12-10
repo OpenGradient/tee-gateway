@@ -1,4 +1,4 @@
-name: Test
+name: Tests (Unit + Manual Live)
 
 permissions:
   contents: read
@@ -8,6 +8,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      test_filter:
+        description: "Optional pytest -k filter (leave blank to run all live tests for configured keys)"
+        required: false
+        default: ""
 
 jobs:
   unit-tests:
@@ -26,7 +31,8 @@ jobs:
         # env:
         #   RUN_INTEGRATION_TESTS: "1"
 
-  live-provider-usage:
+  live-tests:
+    name: Live Provider Tests
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -66,11 +72,16 @@ jobs:
             echo "Skipping unconfigured provider keys (${#missing[@]}): ${missing[*]}"
           fi
           if (( ${#configured[@]} == 0 )); then
-            echo "At least one provider API key secret must be configured to run live-provider-usage." >&2
+            echo "At least one provider API key secret must be configured to run Live Provider Tests." >&2
             exit 1
           fi
-      - name: Run live provider usage tests
-        run: >-
-          uv run --group test pytest
-          tee_gateway/test/test_provider_usage_integration.py
-          -v --import-mode=importlib
+      - name: Run live provider tests
+        env:
+          TEST_FILTER: ${{ inputs.test_filter }}
+        shell: bash
+        run: |
+          args=(tee_gateway/test/test_provider_usage_integration.py -v --import-mode=importlib)
+          if [[ -n "$TEST_FILTER" ]]; then
+            args+=(-k "$TEST_FILTER")
+          fi
+          uv run --group test pytest "${args[@]}"

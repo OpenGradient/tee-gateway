@@ -535,21 +535,21 @@ class TestLiveProviderUsageBilling(unittest.TestCase):
         on both Anthropic (5m automatic cache) and xAI (conversation_cache_key
         + cost_in_usd_ticks)."""
         all_cache_cases = (
-            ("anthropic", "claude-sonnet-4-5", "ANTHROPIC_API_KEY"),
+            ("anthropic", "claude-sonnet-5-5", "ANTHROPIC_API_KEY"),
             ("x-ai", "grok-4.3", "XAI_API_KEY"),
         )
         cache_cases = [c for c in all_cache_cases if _has_key(c[2])]
         if not cache_cases:
             self.skipTest("Neither ANTHROPIC_API_KEY nor XAI_API_KEY is configured")
         nonce = uuid.uuid4().hex
-        # ~2,200 tokens of deterministic text — safely above Anthropic Sonnet
-        # 4.5's 1,024-token minimum and xAI's prefix cache minimum.
+        # ~3,000 tokens of deterministic text — safely above Anthropic Sonnet
+        # 5.5's and xAI's minimum cacheable prefix thresholds.
         shared_prefix = (
             f"Reference dossier nonce {nonce}. Keep replies to one word.\n"
             + "\n".join(
                 f"Entry {i:03d}: Synthetic calibration record {nonce}-{i} "
                 f"documenting deterministic enclave benchmark parameter alpha-{i}."
-                for i in range(160)
+                for i in range(220)
             )
         )
 

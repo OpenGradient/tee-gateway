@@ -703,13 +703,15 @@ class SupportedModel(Enum):
     )
     # Claude Sonnet 5 — near-Opus quality on coding/agentic work at Sonnet cost.
     # Adaptive-thinking-only; like Opus 4.7+ it rejects the `temperature` field
-    # (HTTP 400), so supports_temperature=False. Priced at the standard Sonnet
-    # sticker ($3/$15 per MTok; an intro rate applied through 2026-08-31).
+    # (HTTP 400), so supports_temperature=False. $2/$10 per MTok: announced as
+    # an introductory rate through 2026-08-31, it is now the standard price,
+    # and the scheduled rise to $3/$15 will not occur
+    # (platform.claude.com/docs/en/about-claude/pricing, footnote 3).
     CLAUDE_SONNET_5 = ModelConfig(
         provider="anthropic",
         api_name="claude-sonnet-5",
-        input_price_usd=Decimal("0.000003"),
-        output_price_usd=Decimal("0.000015"),
+        input_price_usd=Decimal("0.000002"),
+        output_price_usd=Decimal("0.00001"),
         cache_read_price_usd=Decimal("0.0000002"),
         cache_write_price_usd=Decimal("0.0000025"),
         supports_temperature=False,

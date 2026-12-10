@@ -135,8 +135,9 @@ class TestModelRegistry(unittest.TestCase):
         cfg = get_model_config("claude-sonnet-5")
         self.assertEqual(cfg.provider, "anthropic")
         self.assertEqual(cfg.api_name, "claude-sonnet-5")
-        self.assertEqual(cfg.input_price_usd, Decimal("0.000003"))
-        self.assertEqual(cfg.output_price_usd, Decimal("0.000015"))
+        # $2/$10 is the standard price; the planned rise to $3/$15 was dropped
+        self.assertEqual(cfg.input_price_usd, Decimal("0.000002"))
+        self.assertEqual(cfg.output_price_usd, Decimal("0.00001"))
         # Adaptive-thinking-only; rejects the `temperature` field (HTTP 400)
         self.assertFalse(cfg.supports_temperature)
 

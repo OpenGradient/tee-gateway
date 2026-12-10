@@ -161,10 +161,33 @@ def _assert_usage_and_cost(test: unittest.TestCase, response: dict, model: str) 
 
     cost = _assert_positive_cost(test, response)
     cfg = get_model_config(model)
+    details = usage.get("prompt_tokens_details") or {}
+    in_tok = usage["prompt_tokens"]
+    write_tok = min(in_tok, int(details.get("cache_write_tokens") or 0))
+    read_tok = min(in_tok - write_tok, int(details.get("cached_tokens") or 0))
+    uncached_tok = in_tok - write_tok - read_tok
+    read_price = (
+        cfg.cache_read_price_usd
+        if cfg.cache_read_price_usd is not None
+        else cfg.input_price_usd
+    )
+    write_price = (
+        cfg.cache_write_price_usd
+        if cfg.cache_write_price_usd is not None
+        else cfg.input_price_usd
+    )
     raw_token_cost = (
-        Decimal(usage["prompt_tokens"]) * cfg.input_price_usd
+        Decimal(uncached_tok) * cfg.input_price_usd
+        + Decimal(read_tok) * read_price
+        + Decimal(write_tok) * write_price
         + Decimal(usage["completion_tokens"]) * cfg.output_price_usd
     )
+    if (
+        cfg.long_context_threshold is not None
+        and cfg.long_context_multiplier is not None
+        and in_tok >= cfg.long_context_threshold
+    ):
+        raw_token_cost *= cfg.long_context_multiplier
     settled_cost = Decimal(cost["cost_usd"])
     test.assertGreaterEqual(settled_cost, raw_token_cost)
     test.assertLess(settled_cost - raw_token_cost, Decimal("0.000000000001"))

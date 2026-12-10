@@ -407,6 +407,9 @@ class TestCalculateSessionCost(unittest.TestCase):
         # No separate cache rates: cached input bills at the input rate.
         cfg.cache_read_price_usd = None
         cfg.cache_write_price_usd = None
+        # No long-context tier: single flat rate regardless of prompt length.
+        cfg.long_context_threshold = None
+        cfg.long_context_multiplier = None
         return patch("tee_gateway.pricing.get_model_config", return_value=cfg)
 
     def test_calls_get_price(self):

@@ -264,9 +264,16 @@ does:
   `prompt_cache_key` (`prompt_cache_kwargs`): a hash of the conversation's
   opening messages, the same on every turn, which routes a conversation's
   turns to the server holding its cache.
-- Anthropic caches only on request, so every Claude request sends the
-  top-level `cache_control` (`ANTHROPIC_CACHE_CONTROL`, 5-minute TTL): a
-  conversation's next turn reads its history at the cache-hit rate.
+- Anthropic caches only on request, so Claude chat requests pass top-level
+  `cache_control` (`ANTHROPIC_CACHE_CONTROL`, 5-minute TTL) via
+  `prompt_cache_kwargs` (single-shot `/v1/completions` omits it so one-off
+  prompts don't pay the 1.25x write premium). Caller-supplied per-block
+  `cache_control` is stripped in `convert_messages` so callers can't incur
+  unpriced 1-hour (2x) writes or TTL/breakpoint 400s.
+- Models with prompt-length cliff pricing (`long_context_threshold` /
+  `long_context_multiplier` on `ModelConfig` — xAI ≥200k at 2x, Claude Haiku
+  5.5 >100k at 5x) scale all token rates (input, cache read/write, output)
+  when total `prompt_tokens` crosses the threshold.
 
 ### Web Search
 

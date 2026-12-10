@@ -59,6 +59,13 @@ class ModelConfig:
     # under-billed on every cache hit.
     cache_read_price_usd: Optional[Decimal] = None
     cache_write_price_usd: Optional[Decimal] = None
+    # Inclusive prompt-token count (counting cached + uncached input) at which
+    # a provider's long-context tier kicks in, and the multiplier applied to
+    # all token rates (input, cache read/write, output) for that request.
+    # Example: xAI doubles all rates at >= 200_000 prompt tokens; Anthropic
+    # Claude Haiku 5.5 multiplies all rates by 5x above 100_000 (>= 100_001).
+    long_context_threshold: Optional[int] = None
+    long_context_multiplier: Optional[Decimal] = None
     force_temperature: Optional[float] = None
     thinking_budget: Optional[int] = None
     # Some models reject `temperature` outright — the API returns 400 if the
@@ -207,6 +214,12 @@ WEB_SEARCH_PRICE_USD: Decimal = Decimal("0.015")
 _XAI_RETIRED_INPUT_USD: Decimal = Decimal("0.00000125")
 _XAI_RETIRED_CACHE_READ_USD: Decimal = Decimal("0.0000002")
 _XAI_RETIRED_OUTPUT_USD: Decimal = Decimal("0.0000025")
+
+# xAI doubles all token rates (input, cached input, output) once a request's
+# prompt reaches 200k tokens, counting cached tokens toward the threshold
+# (docs.x.ai/developers/pricing).
+_XAI_LONG_CONTEXT_THRESHOLD: int = 200_000
+_XAI_LONG_CONTEXT_MULTIPLIER: Decimal = Decimal("2")
 
 # ByteDance ModelArk image *deployment* endpoints (api_name "ep-…", e.g. Seedance
 # 4.5, Seedream 5.0 Lite) return the URL response format and require these extra
@@ -717,12 +730,11 @@ class SupportedModel(Enum):
         supports_temperature=False,
     )
     # Claude Haiku 5.5 — successor to Haiku 4.5, released 2026-10-07. Priced by
-    # prompt length: $0.10/$0.50 per MTok for prompts up to 100k tokens,
-    # $0.50/$2.50 above (platform.claude.com/docs/en/about-claude/pricing).
-    # The registry has one rate per model, so this carries the <=100k tier;
-    # prompts over 100k tokens are under-billed by 5x until a length-tiered
-    # rate exists. Adaptive thinking; a non-default temperature/top_p/top_k
-    # returns HTTP 400, so supports_temperature=False.
+    # prompt length: $0.10/$0.50 per MTok ($0.01 cache read, $0.125 5m write)
+    # for prompts up to 100k tokens, and 5x all rates above 100k tokens
+    # (platform.claude.com/docs/en/about-claude/pricing). Adaptive thinking;
+    # a non-default temperature/top_p/top_k returns HTTP 400, so
+    # supports_temperature=False.
     CLAUDE_HAIKU_5_5 = ModelConfig(
         provider="anthropic",
         api_name="claude-haiku-5-5",
@@ -730,6 +742,8 @@ class SupportedModel(Enum):
         output_price_usd=Decimal("0.0000005"),
         cache_read_price_usd=Decimal("0.00000001"),
         cache_write_price_usd=Decimal("0.000000125"),
+        long_context_threshold=100_001,
+        long_context_multiplier=Decimal("5"),
         supports_temperature=False,
     )
     CLAUDE_HAIKU_4_5 = ModelConfig(
@@ -1061,6 +1075,8 @@ class SupportedModel(Enum):
         input_price_usd=Decimal("0.000002"),
         output_price_usd=Decimal("0.000006"),
         cache_read_price_usd=Decimal("0.0000005"),
+        long_context_threshold=_XAI_LONG_CONTEXT_THRESHOLD,
+        long_context_multiplier=_XAI_LONG_CONTEXT_MULTIPLIER,
     )
     GROK_4_6 = ModelConfig(
         provider="x-ai",
@@ -1068,6 +1084,8 @@ class SupportedModel(Enum):
         input_price_usd=Decimal("0.000002"),
         output_price_usd=Decimal("0.000006"),
         cache_read_price_usd=Decimal("0.0000005"),
+        long_context_threshold=_XAI_LONG_CONTEXT_THRESHOLD,
+        long_context_multiplier=_XAI_LONG_CONTEXT_MULTIPLIER,
     )
     GROK_4_5 = ModelConfig(
         provider="x-ai",
@@ -1075,6 +1093,8 @@ class SupportedModel(Enum):
         input_price_usd=Decimal("0.000002"),
         output_price_usd=Decimal("0.000006"),
         cache_read_price_usd=Decimal("0.0000003"),
+        long_context_threshold=_XAI_LONG_CONTEXT_THRESHOLD,
+        long_context_multiplier=_XAI_LONG_CONTEXT_MULTIPLIER,
     )
     GROK_4_3 = ModelConfig(
         provider="x-ai",
@@ -1082,6 +1102,8 @@ class SupportedModel(Enum):
         input_price_usd=Decimal("0.00000125"),
         output_price_usd=Decimal("0.0000025"),
         cache_read_price_usd=Decimal("0.0000002"),
+        long_context_threshold=_XAI_LONG_CONTEXT_THRESHOLD,
+        long_context_multiplier=_XAI_LONG_CONTEXT_MULTIPLIER,
     )
     # ── xAI models retired on 2026-05-15 ────────────────────────────────
     # xAI retired these slugs (docs.x.ai/developers/migration/may-15-retirement)
@@ -1100,6 +1122,8 @@ class SupportedModel(Enum):
         input_price_usd=_XAI_RETIRED_INPUT_USD,
         output_price_usd=_XAI_RETIRED_OUTPUT_USD,
         cache_read_price_usd=_XAI_RETIRED_CACHE_READ_USD,
+        long_context_threshold=_XAI_LONG_CONTEXT_THRESHOLD,
+        long_context_multiplier=_XAI_LONG_CONTEXT_MULTIPLIER,
     )
     # -> grok-4.3 (low reasoning effort)
     GROK_4_FAST = ModelConfig(
@@ -1108,6 +1132,8 @@ class SupportedModel(Enum):
         input_price_usd=_XAI_RETIRED_INPUT_USD,
         output_price_usd=_XAI_RETIRED_OUTPUT_USD,
         cache_read_price_usd=_XAI_RETIRED_CACHE_READ_USD,
+        long_context_threshold=_XAI_LONG_CONTEXT_THRESHOLD,
+        long_context_multiplier=_XAI_LONG_CONTEXT_MULTIPLIER,
     )
     # -> grok-4.3 (low reasoning effort)
     GROK_4_1_FAST = ModelConfig(
@@ -1116,6 +1142,8 @@ class SupportedModel(Enum):
         input_price_usd=_XAI_RETIRED_INPUT_USD,
         output_price_usd=_XAI_RETIRED_OUTPUT_USD,
         cache_read_price_usd=_XAI_RETIRED_CACHE_READ_USD,
+        long_context_threshold=_XAI_LONG_CONTEXT_THRESHOLD,
+        long_context_multiplier=_XAI_LONG_CONTEXT_MULTIPLIER,
     )
     # -> grok-4.3 (reasoning effort "none")
     GROK_4_1_FAST_NON_REASONING = ModelConfig(
@@ -1124,6 +1152,8 @@ class SupportedModel(Enum):
         input_price_usd=_XAI_RETIRED_INPUT_USD,
         output_price_usd=_XAI_RETIRED_OUTPUT_USD,
         cache_read_price_usd=_XAI_RETIRED_CACHE_READ_USD,
+        long_context_threshold=_XAI_LONG_CONTEXT_THRESHOLD,
+        long_context_multiplier=_XAI_LONG_CONTEXT_MULTIPLIER,
     )
     GROK_4_20_REASONING = ModelConfig(
         provider="x-ai",
@@ -1131,6 +1161,8 @@ class SupportedModel(Enum):
         input_price_usd=Decimal("0.000002"),
         output_price_usd=Decimal("0.000006"),
         cache_read_price_usd=Decimal("0.0000002"),
+        long_context_threshold=_XAI_LONG_CONTEXT_THRESHOLD,
+        long_context_multiplier=_XAI_LONG_CONTEXT_MULTIPLIER,
     )
     GROK_4_20_NON_REASONING = ModelConfig(
         provider="x-ai",
@@ -1138,6 +1170,8 @@ class SupportedModel(Enum):
         input_price_usd=Decimal("0.000002"),
         output_price_usd=Decimal("0.000006"),
         cache_read_price_usd=Decimal("0.0000002"),
+        long_context_threshold=_XAI_LONG_CONTEXT_THRESHOLD,
+        long_context_multiplier=_XAI_LONG_CONTEXT_MULTIPLIER,
     )
     # Retired 2026-05-15 -> grok-build-0.1, billed at grok-4.3's rate. See the
     # retired-slug note above.
@@ -1147,6 +1181,8 @@ class SupportedModel(Enum):
         input_price_usd=_XAI_RETIRED_INPUT_USD,
         output_price_usd=_XAI_RETIRED_OUTPUT_USD,
         cache_read_price_usd=_XAI_RETIRED_CACHE_READ_USD,
+        long_context_threshold=_XAI_LONG_CONTEXT_THRESHOLD,
+        long_context_multiplier=_XAI_LONG_CONTEXT_MULTIPLIER,
     )
     # Image generation via xAI's OpenAI-compatible /images/generations endpoint.
     # grok-2-image-1212 was retired in February 2026; grok-imagine-image is its
@@ -1669,6 +1705,8 @@ class SupportedModel(Enum):
         input_price_usd=_XAI_RETIRED_INPUT_USD,
         output_price_usd=_XAI_RETIRED_OUTPUT_USD,
         cache_read_price_usd=_XAI_RETIRED_CACHE_READ_USD,
+        long_context_threshold=_XAI_LONG_CONTEXT_THRESHOLD,
+        long_context_multiplier=_XAI_LONG_CONTEXT_MULTIPLIER,
     )
     GROK_3 = ModelConfig(
         provider="x-ai",
@@ -1676,6 +1714,8 @@ class SupportedModel(Enum):
         input_price_usd=_XAI_RETIRED_INPUT_USD,
         output_price_usd=_XAI_RETIRED_OUTPUT_USD,
         cache_read_price_usd=_XAI_RETIRED_CACHE_READ_USD,
+        long_context_threshold=_XAI_LONG_CONTEXT_THRESHOLD,
+        long_context_multiplier=_XAI_LONG_CONTEXT_MULTIPLIER,
     )
 
 

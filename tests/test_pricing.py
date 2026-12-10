@@ -1690,15 +1690,27 @@ class TestPromptCacheBilling(unittest.TestCase):
 
     def test_cache_counts_clamped_to_prompt_tokens(self):
         # A malformed usage object claiming more cached tokens than were sent
-        # bills every prompt token at the cache rate, never fewer tokens.
+        # bills every prompt token conservatively (writes ahead of reads, never
+        # fewer tokens than were sent).
         usage = {
             "prompt_tokens": 1000,
             "completion_tokens": 0,
             "cache_read_tokens": 5000,
             "cache_write_tokens": 5000,
         }
+        # Claude Opus 5: write ($6.25/M) wins over read ($0.50/M) when clamping.
+        self.assertEqual(_calc_cached_usd("claude-opus-5", usage), Decimal("0.00625"))
+        # Read-only overflow still clamps to prompt_tokens at the cache-read rate.
+        read_overflow = {
+            "prompt_tokens": 1000,
+            "completion_tokens": 0,
+            "cache_read_tokens": 5000,
+            "cache_write_tokens": 0,
+        }
         # 1,000 * $0.75/M
-        self.assertEqual(_calc_cached_usd("aion-3.5", usage), Decimal("0.00075"))
+        self.assertEqual(
+            _calc_cached_usd("aion-3.5", read_overflow), Decimal("0.00075")
+        )
 
     def test_grok_cache_hit_billed_at_cached_input_rate(self):
         # Grok 4.7: 2,000 uncached at $2/M, 8,000 cached at $0.50/M,
@@ -1710,14 +1722,69 @@ class TestPromptCacheBilling(unittest.TestCase):
         }
         self.assertEqual(_calc_cached_usd("grok-4.7", usage), Decimal("0.011"))
 
+    def test_grok_long_context_tier_doubles_cached_and_uncached(self):
+        # xAI doubles all rates at >= 200,000 prompt tokens (counting cached).
+        # At 199,999 (all cached): 199,999 * $0.50/M + 1,000 * $6/M
+        below = {
+            "prompt_tokens": 199_999,
+            "completion_tokens": 1_000,
+            "cache_read_tokens": 199_999,
+        }
+        self.assertEqual(
+            _calc_cached_usd("grok-4.7", below),
+            Decimal("199999") * Decimal("0.0000005") + Decimal("0.006"),
+        )
+        # At 200,000 (50k uncached, 150k cached, 1k out):
+        # 2 * (50k*$2/M + 150k*$0.50/M + 1k*$6/M)
+        # = 2 * (0.10 + 0.075 + 0.006) = 0.362 USD
+        at_threshold = {
+            "prompt_tokens": 200_000,
+            "completion_tokens": 1_000,
+            "cache_read_tokens": 150_000,
+        }
+        self.assertEqual(_calc_cached_usd("grok-4.7", at_threshold), Decimal("0.362"))
+
+    def test_claude_haiku_5_5_long_context_tier_5x_above_100k(self):
+        # Anthropic Haiku 5.5 bills 5x above 100,000 prompt tokens (inclusive
+        # of cache reads and writes).
+        # At 100,000: base tier (20k uncached, 70k read, 10k write, 1k out)
+        # = 20k*$0.10/M + 70k*$0.01/M + 10k*$0.125/M + 1k*$0.50/M
+        # = 0.002 + 0.0007 + 0.00125 + 0.0005 = 0.00445 USD
+        at_limit = {
+            "prompt_tokens": 100_000,
+            "completion_tokens": 1_000,
+            "cache_read_tokens": 70_000,
+            "cache_write_tokens": 10_000,
+        }
+        self.assertEqual(
+            _calc_cached_usd("claude-haiku-5-5", at_limit), Decimal("0.00445")
+        )
+        # At 100,001: 5x all rates -> 5 * (20,001*$0.10/M + 70k*$0.01/M +
+        # 10k*$0.125/M + 1k*$0.50/M) = 5 * 0.0044501 = 0.0222505 USD
+        above_limit = {
+            "prompt_tokens": 100_001,
+            "completion_tokens": 1_000,
+            "cache_read_tokens": 70_000,
+            "cache_write_tokens": 10_000,
+        }
+        self.assertEqual(
+            _calc_cached_usd("claude-haiku-5-5", above_limit), Decimal("0.0222505")
+        )
+
     def test_retired_grok_slugs_cache_at_grok_4_3_rate(self):
         """xAI bills every retired slug at grok-4.3's rates, cached input too."""
         grok_4_3 = get_model_config("grok-4.3")
         for name in ("grok-4", "grok-4-fast", "grok-code-fast-1", "grok-3"):
             with self.subTest(model=name):
+                cfg = get_model_config(name)
                 self.assertEqual(
-                    get_model_config(name).cache_read_price_usd,
-                    grok_4_3.cache_read_price_usd,
+                    cfg.cache_read_price_usd, grok_4_3.cache_read_price_usd
+                )
+                self.assertEqual(
+                    cfg.long_context_threshold, grok_4_3.long_context_threshold
+                )
+                self.assertEqual(
+                    cfg.long_context_multiplier, grok_4_3.long_context_multiplier
                 )
 
     def test_cache_prices_are_plausible(self):
@@ -1734,6 +1801,14 @@ class TestPromptCacheBilling(unittest.TestCase):
                     self.assertLess(write, Decimal("0.001"))
                     if read is not None:
                         self.assertLess(read, write)
+                if (
+                    cfg.long_context_threshold is not None
+                    or cfg.long_context_multiplier is not None
+                ):
+                    self.assertIsNotNone(cfg.long_context_threshold)
+                    self.assertIsNotNone(cfg.long_context_multiplier)
+                    self.assertGreater(cfg.long_context_threshold, 0)
+                    self.assertGreater(cfg.long_context_multiplier, Decimal(1))
 
 
 if __name__ == "__main__":

@@ -1422,14 +1422,18 @@ class SupportedModel(Enum):
         supports_temperature=False,
         openrouter_provider="amazon-bedrock/global",
     )
-    # DeepSeek V4 Pro 0813, routed through OpenRouter, pinned to Together
-    # ($1.32 in / $3.96 out per MTok).
+    # DeepSeek V4 Pro 0813, routed through OpenRouter, pinned to Relace
+    # (relace/fp4): $0.55 in / $2.00 out / $0.30 cache read per MTok, from
+    # openrouter.ai/api/v1/models/deepseek/deepseek-v4-pro-0813/endpoints.
+    # Together, the previous pin, no longer serves this model. OpenRouter's
+    # usage.cost is billed when present; these rates are the fallback.
     DEEPSEEK_V4_PRO = ModelConfig(
         provider="openrouter",
         api_name="deepseek/deepseek-v4-pro-0813",
-        input_price_usd=Decimal("0.00000132"),
-        output_price_usd=Decimal("0.00000396"),
-        openrouter_provider="together",
+        input_price_usd=Decimal("0.00000055"),
+        output_price_usd=Decimal("0.000002"),
+        cache_read_price_usd=Decimal("0.0000003"),
+        openrouter_provider="relace",
     )
     # Tencent Hy4 Preview — 770B-parameter (49B active) open-weight MoE,
     # open-sourced 2026-08-28, aimed at coding agents and long-horizon

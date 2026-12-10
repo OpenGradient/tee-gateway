@@ -53,6 +53,10 @@ _LIMITS = httpx.Limits(
 # BytePlus ModelArk OpenAI-compatible endpoint (ap-southeast)
 BYTEDANCE_BASE_URL = "https://ark.ap-southeast.bytepluses.com/api/v3"
 
+# Anthropic's request-level prompt caching, 5-minute TTL (the default; the
+# 1-hour TTL writes at 2x input and is not priced in the registry).
+ANTHROPIC_CACHE_CONTROL: Dict[str, str] = {"type": "ephemeral"}
+
 # OpenRouter's OpenAI-compatible endpoint.
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 
@@ -403,6 +407,15 @@ def get_chat_model_cached(
             timeout=READ_TIMEOUT,
             streaming=True,
             stream_usage=True,
+            # Anthropic caches only when asked. The top-level cache_control
+            # is its "automatic caching": it moves the breakpoint to the end
+            # of each request, so the next turn of a conversation reads the
+            # whole earlier history at the cache-hit rate instead of the full
+            # input rate. Writes cost 1.25x input and a hit 0.1x or less, so
+            # a conversation is cheaper from its second turn on; prompts below
+            # the model's minimum cacheable length are simply not cached.
+            # Billed through cache_read/cache_write_price_usd (model_registry).
+            model_kwargs={"cache_control": ANTHROPIC_CACHE_CONTROL},
         )  # type: ignore [call-arg]
 
     elif provider == "x-ai":
@@ -993,12 +1006,87 @@ def extract_usage(response) -> Optional[Dict[str, int]]:
         if details is not None:
             reasoning_tokens = int(details.get("reasoning_tokens", 0) or 0)
 
+    cache_read_tokens, cache_write_tokens = _cache_token_counts(metadata)
+
     return {
         "prompt_tokens": prompt_tokens,
         "completion_tokens": completion_tokens,
         "total_tokens": total,
         "reasoning_tokens": reasoning_tokens,
+        "cache_read_tokens": cache_read_tokens,
+        "cache_write_tokens": cache_write_tokens,
     }
+
+
+def openai_usage(
+    prompt_tokens: int,
+    completion_tokens: int,
+    total_tokens: int,
+    cache_read_tokens: int = 0,
+    cache_write_tokens: int = 0,
+) -> Dict[str, Any]:
+    """The ``usage`` block of a chat response, in OpenAI's shape.
+
+    Cached input rides in ``prompt_tokens_details`` as OpenAI reports it
+    (``cached_tokens``), with OpenRouter's ``cache_write_tokens`` beside it;
+    both are part of ``prompt_tokens``, not added to it. The details object
+    is present only when the provider served or wrote any of the prompt from
+    its cache, so a response without caching is shaped exactly as before.
+    """
+    usage: Dict[str, Any] = {
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
+        "total_tokens": total_tokens,
+    }
+    if cache_read_tokens > 0 or cache_write_tokens > 0:
+        details: Dict[str, int] = {"cached_tokens": cache_read_tokens}
+        if cache_write_tokens > 0:
+            details["cache_write_tokens"] = cache_write_tokens
+        usage["prompt_tokens_details"] = details
+    return usage
+
+
+# langchain's names for prompt-cache writes in ``input_token_details``:
+# langchain-anthropic reports Anthropic's ``cache_creation_input_tokens`` as
+# ``cache_creation``, or splits it by TTL into the two ephemeral keys (and then
+# zeroes ``cache_creation``, so summing all three never double counts).
+_CACHE_WRITE_DETAIL_KEYS = (
+    "cache_creation",
+    "ephemeral_5m_input_tokens",
+    "ephemeral_1h_input_tokens",
+)
+
+
+def _cache_token_counts(metadata: Mapping[str, Any]) -> tuple[int, int]:
+    """Input tokens served from, and written to, the provider's prompt cache.
+
+    Both are subsets of the prompt token count, which every provider package
+    reports including them. Read from langchain's ``input_token_details``
+    (``cache_read`` for OpenAI-compatible providers, Anthropic and Gemini) or,
+    for a raw OpenAI-style usage object, ``prompt_tokens_details``
+    (``cached_tokens``; OpenRouter adds ``cache_write_tokens``) and the
+    Responses API's ``input_tokens_details``.
+    """
+
+    def count(details: Mapping[str, Any], *keys: str) -> int:
+        total = 0
+        for key in keys:
+            value = details.get(key)
+            if isinstance(value, (int, float)) and value > 0:
+                total += int(value)
+        return total
+
+    details = metadata.get("input_token_details")
+    if isinstance(details, Mapping):
+        return count(details, "cache_read"), count(details, *_CACHE_WRITE_DETAIL_KEYS)
+    for details_key in ("prompt_tokens_details", "input_tokens_details"):
+        details = metadata.get(details_key)
+        if isinstance(details, Mapping):
+            return (
+                count(details, "cached_tokens"),
+                count(details, "cache_write_tokens"),
+            )
+    return 0, 0
 
 
 # Web search is not a provider feature here — the gateway serves it as its own

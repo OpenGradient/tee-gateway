@@ -240,6 +240,30 @@ is ignored. Every Qwen request sends `enable_prompt_expansion: false`, and
 every Krea request `model: berry` + `reasoning_level: medium`, and every
 MiniMax request `output_format: png` (`image_extra_params`).
 
+### Prompt caching
+
+Providers bill input served from their prompt cache at a discount, and some
+bill writing to it at a premium. The gateway bills each the way the provider
+does:
+
+- `extract_usage` reports `cache_read_tokens` and `cache_write_tokens`,
+  both subsets of `prompt_tokens`, from whichever shape the provider package
+  gives (langchain's `input_token_details`, or a raw `prompt_tokens_details`).
+- `compute_session_cost` bills them at the model's `cache_read_price_usd` /
+  `cache_write_price_usd`. A model with no cache price bills cached tokens at
+  `input_price_usd`, which over-bills a hit but never under-bills it: set a
+  cache price only from the provider's published rate (Anthropic's pricing
+  page; for OpenRouter, the endpoint's `input_cache_read`).
+- Responses carry the counts as `usage.prompt_tokens_details`
+  (`cached_tokens`, plus `cache_write_tokens` when nonzero), present only
+  when the provider cached something.
+- Cache prices are registered for the Claude models and the OpenRouter
+  models. OpenAI, Gemini, xAI and ByteDance report cached tokens too, but
+  have no cache price yet, so their hits still bill at the input rate.
+- Anthropic caches only on request, so every Claude request sends the
+  top-level `cache_control` (`ANTHROPIC_CACHE_CONTROL`, 5-minute TTL): a
+  conversation's next turn reads its history at the cache-hit rate.
+
 ### Web Search
 
 Web search is a dedicated endpoint — `POST /v1/web_search` — not a chat feature.

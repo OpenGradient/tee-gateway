@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 from tee_gateway.model_registry import (
     _MODEL_LOOKUP,
+    SupportedModel,
     get_model_config,
 )
 from tee_gateway.pricing import compute_session_cost
@@ -1626,6 +1627,92 @@ class TestCalculateSessionCostEdgeCases(unittest.TestCase):
             _calc_opg("claude-sonnet-4-5", 100, 100),
             _calc_opg("CLAUDE-SONNET-4-5", 100, 100),
         )
+
+
+# ---------------------------------------------------------------------------
+# Prompt-cache billing
+# ---------------------------------------------------------------------------
+
+
+def _calc_cached_usd(model: str, usage: dict) -> Decimal:
+    """Settled USD for a usage object carrying cache counts (OPG at $1)."""
+    fake_feed = SimpleNamespace(get_price=lambda: _OPG_PRICE_USD)
+    with patch("tee_gateway.price_feed.get_price_feed", return_value=fake_feed):
+        result = compute_session_cost(model, usage)
+    assert result is not None
+    return result.cost_usd
+
+
+class TestPromptCacheBilling(unittest.TestCase):
+    """Cached input is part of prompt_tokens and billed at the cache rates."""
+
+    def test_aion_cache_hit_billed_at_cache_read_rate(self):
+        # A long chat turn: 70,000 of 73,141 input tokens from the cache.
+        # 3,141*$3/M + 70,000*$0.75/M + 2,141*$6/M
+        # = 0.009423 + 0.0525 + 0.012846 = 0.074769 USD
+        usage = {
+            "prompt_tokens": 73141,
+            "completion_tokens": 2141,
+            "cache_read_tokens": 70000,
+        }
+        self.assertEqual(_calc_cached_usd("aion-3.5", usage), Decimal("0.074769"))
+
+    def test_no_cache_counts_bills_full_input(self):
+        # Same turn with nothing cached: 73,141*$3/M + 2,141*$6/M = 0.232269
+        usage = {"prompt_tokens": 73141, "completion_tokens": 2141}
+        self.assertEqual(_calc_cached_usd("aion-3.5", usage), Decimal("0.232269"))
+
+    def test_anthropic_cache_write_and_read(self):
+        # Opus 5: 1,000 uncached at $5/M, 8,000 read at $0.50/M,
+        # 1,000 written at $6.25/M, 500 out at $25/M
+        # = 0.005 + 0.004 + 0.00625 + 0.0125 = 0.02775 USD
+        usage = {
+            "prompt_tokens": 10000,
+            "completion_tokens": 500,
+            "cache_read_tokens": 8000,
+            "cache_write_tokens": 1000,
+        }
+        self.assertEqual(_calc_cached_usd("claude-opus-5", usage), Decimal("0.02775"))
+
+    def test_model_without_cache_rate_bills_cached_at_input_rate(self):
+        # gpt-4.1 has no cache price registered: cached tokens bill as input.
+        cached = {
+            "prompt_tokens": 1000,
+            "completion_tokens": 500,
+            "cache_read_tokens": 900,
+        }
+        plain = {"prompt_tokens": 1000, "completion_tokens": 500}
+        self.assertIsNone(get_model_config("gpt-4.1").cache_read_price_usd)
+        self.assertEqual(
+            _calc_cached_usd("gpt-4.1", cached), _calc_cached_usd("gpt-4.1", plain)
+        )
+
+    def test_cache_counts_clamped_to_prompt_tokens(self):
+        # A malformed usage object claiming more cached tokens than were sent
+        # bills every prompt token at the cache rate, never fewer tokens.
+        usage = {
+            "prompt_tokens": 1000,
+            "completion_tokens": 0,
+            "cache_read_tokens": 5000,
+            "cache_write_tokens": 5000,
+        }
+        # 1,000 * $0.75/M
+        self.assertEqual(_calc_cached_usd("aion-3.5", usage), Decimal("0.00075"))
+
+    def test_cache_prices_are_plausible(self):
+        """A cache read is cheaper than input and than a cache write, and no
+        cache price is per MTok. Catches a price entered in the wrong unit
+        or the read and write rates swapped."""
+        for model in SupportedModel:
+            cfg = model.value
+            with self.subTest(model=model.name):
+                read, write = cfg.cache_read_price_usd, cfg.cache_write_price_usd
+                if read is not None:
+                    self.assertLess(read, cfg.input_price_usd)
+                if write is not None:
+                    self.assertLess(write, Decimal("0.001"))
+                    if read is not None:
+                        self.assertLess(read, write)
 
 
 if __name__ == "__main__":

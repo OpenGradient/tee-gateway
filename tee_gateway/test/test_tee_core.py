@@ -902,6 +902,92 @@ class TestExtractUsage(unittest.TestCase):
         mock_resp = type("R", (), {"usage_metadata": None})()
         self.assertIsNone(extract_usage(mock_resp))
 
+    def test_no_cache_details_reports_zero_cached(self):
+        mock_resp = type(
+            "R",
+            (),
+            {"usage_metadata": {"input_tokens": 10, "output_tokens": 2}},
+        )()
+        usage = extract_usage(mock_resp)
+        self.assertEqual(usage["cache_read_tokens"], 0)
+        self.assertEqual(usage["cache_write_tokens"], 0)
+
+    def test_openai_compatible_cache_read(self):
+        """langchain-openai (OpenAI, OpenRouter, xAI, ModelArk) maps
+        prompt_tokens_details.cached_tokens to input_token_details.cache_read;
+        prompt_tokens still counts the cached tokens."""
+        mock_resp = type(
+            "R",
+            (),
+            {
+                "usage_metadata": {
+                    "input_tokens": 73141,
+                    "output_tokens": 2141,
+                    "total_tokens": 75282,
+                    "input_token_details": {"audio": None, "cache_read": 70000},
+                }
+            },
+        )()
+        usage = extract_usage(mock_resp)
+        self.assertEqual(usage["prompt_tokens"], 73141)
+        self.assertEqual(usage["cache_read_tokens"], 70000)
+        self.assertEqual(usage["cache_write_tokens"], 0)
+
+    def test_anthropic_cache_read_and_creation(self):
+        """langchain-anthropic reports writes as cache_creation, or split by
+        TTL with cache_creation zeroed; the split must not double count."""
+        for details, write in (
+            ({"cache_read": 5000, "cache_creation": 1200}, 1200),
+            (
+                {
+                    "cache_read": 5000,
+                    "cache_creation": 0,
+                    "ephemeral_5m_input_tokens": 1200,
+                    "ephemeral_1h_input_tokens": 0,
+                },
+                1200,
+            ),
+        ):
+            with self.subTest(details=details):
+                mock_resp = type(
+                    "R",
+                    (),
+                    {
+                        "usage_metadata": {
+                            "input_tokens": 6300,
+                            "output_tokens": 50,
+                            "total_tokens": 6350,
+                            "input_token_details": details,
+                        }
+                    },
+                )()
+                usage = extract_usage(mock_resp)
+                self.assertEqual(usage["cache_read_tokens"], 5000)
+                self.assertEqual(usage["cache_write_tokens"], write)
+
+    def test_raw_openrouter_cache_counts(self):
+        mock_resp = type(
+            "R",
+            (),
+            {
+                "usage_metadata": None,
+                "response_metadata": {
+                    "token_usage": {
+                        "prompt_tokens": 100,
+                        "completion_tokens": 7,
+                        "total_tokens": 107,
+                        "prompt_tokens_details": {
+                            "cached_tokens": 60,
+                            "cache_write_tokens": 30,
+                        },
+                    }
+                },
+            },
+        )()
+        usage = extract_usage(mock_resp)
+        self.assertEqual(usage["cache_read_tokens"], 60)
+        self.assertEqual(usage["cache_write_tokens"], 30)
+
     def test_returns_none_when_attribute_missing(self):
         mock_resp = type("R", (), {})()
         self.assertIsNone(extract_usage(mock_resp))
@@ -930,6 +1016,8 @@ class TestExtractUsage(unittest.TestCase):
                 "completion_tokens": 7,
                 "total_tokens": 18,
                 "reasoning_tokens": 3,
+                "cache_read_tokens": 0,
+                "cache_write_tokens": 0,
             },
         )
 
@@ -957,6 +1045,8 @@ class TestExtractUsage(unittest.TestCase):
                 "completion_tokens": 5,
                 "total_tokens": 18,
                 "reasoning_tokens": 2,
+                "cache_read_tokens": 0,
+                "cache_write_tokens": 0,
             },
         )
 
@@ -1019,6 +1109,14 @@ class TestTemperatureOmission(unittest.TestCase):
     def test_opus_omits_temperature(self):
         model = get_chat_model_cached("claude-opus-5", 0.0, 1024)
         self.assertIsNone(model.temperature)
+
+    def test_anthropic_requests_automatic_prompt_caching(self):
+        """Anthropic caches only on request: every Claude request carries the
+        top-level cache_control, so the next turn reads its history from the
+        cache (billed via the registry's cache prices)."""
+        model = get_chat_model_cached("claude-opus-5", 0.0, 1024)
+        payload = model._get_request_payload([HumanMessage(content="hi")])
+        self.assertEqual(payload["cache_control"], {"type": "ephemeral"})
 
     def test_gemini_4_argon_omits_temperature(self):
         """langchain-google-genai rejects temperature=None at construction, so

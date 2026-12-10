@@ -49,6 +49,16 @@ class ModelConfig:
     api_name: str  # model name sent to provider API
     input_price_usd: Decimal  # USD per token
     output_price_usd: Decimal  # USD per token
+    # USD per input token served from the provider's prompt cache, and per
+    # input token written to it. Providers discount a cache hit (OpenRouter
+    # lists it as ``input_cache_read``) and some charge a premium to write
+    # (Anthropic: 1.25x input for the 5-minute cache). ``None`` bills those
+    # tokens at ``input_price_usd``, which is what the provider charges for
+    # them when it publishes no separate rate. Set only from the provider's
+    # published price: a cache-read rate below what the provider bills is
+    # under-billed on every cache hit.
+    cache_read_price_usd: Optional[Decimal] = None
+    cache_write_price_usd: Optional[Decimal] = None
     force_temperature: Optional[float] = None
     thinking_budget: Optional[int] = None
     # Some models reject `temperature` outright — the API returns 400 if the
@@ -656,17 +666,26 @@ class SupportedModel(Enum):
     )
 
     # ── Anthropic ───────────────────────────────────────────────────────
+    # Cache prices are the "Cache hits and refreshes" and "5m cache writes"
+    # columns of platform.claude.com/docs/en/about-claude/pricing (0.1x input
+    # on most models, 0.05x on Opus/Sonnet 5.5, 0.025x on Fable 5.1/5.2;
+    # writes 1.25x). The backend asks for the default 5-minute cache, so the
+    # 1-hour write rate (2x) is never incurred.
     CLAUDE_SONNET_4_5 = ModelConfig(
         provider="anthropic",
         api_name="claude-sonnet-4-5",
         input_price_usd=Decimal("0.000003"),
         output_price_usd=Decimal("0.000015"),
+        cache_read_price_usd=Decimal("0.0000003"),
+        cache_write_price_usd=Decimal("0.00000375"),
     )
     CLAUDE_SONNET_4_6 = ModelConfig(
         provider="anthropic",
         api_name="claude-sonnet-4-6",
         input_price_usd=Decimal("0.000003"),
         output_price_usd=Decimal("0.000015"),
+        cache_read_price_usd=Decimal("0.0000003"),
+        cache_write_price_usd=Decimal("0.00000375"),
     )
     # Claude Sonnet 5.5 — the current Sonnet, released 2026-09-28 at $2/$10 per
     # MTok (below Sonnet 5's $3/$15). Adaptive thinking; setting temperature,
@@ -677,6 +696,8 @@ class SupportedModel(Enum):
         api_name="claude-sonnet-5-5",
         input_price_usd=Decimal("0.000002"),
         output_price_usd=Decimal("0.00001"),
+        cache_read_price_usd=Decimal("0.0000001"),
+        cache_write_price_usd=Decimal("0.0000025"),
         supports_temperature=False,
     )
     # Claude Sonnet 5 — near-Opus quality on coding/agentic work at Sonnet cost.
@@ -688,6 +709,8 @@ class SupportedModel(Enum):
         api_name="claude-sonnet-5",
         input_price_usd=Decimal("0.000003"),
         output_price_usd=Decimal("0.000015"),
+        cache_read_price_usd=Decimal("0.0000002"),
+        cache_write_price_usd=Decimal("0.0000025"),
         supports_temperature=False,
     )
     # Claude Haiku 5.5 — successor to Haiku 4.5, released 2026-10-07. Priced by
@@ -702,6 +725,8 @@ class SupportedModel(Enum):
         api_name="claude-haiku-5-5",
         input_price_usd=Decimal("0.0000001"),
         output_price_usd=Decimal("0.0000005"),
+        cache_read_price_usd=Decimal("0.00000001"),
+        cache_write_price_usd=Decimal("0.000000125"),
         supports_temperature=False,
     )
     CLAUDE_HAIKU_4_5 = ModelConfig(
@@ -709,24 +734,32 @@ class SupportedModel(Enum):
         api_name="claude-haiku-4-5-20251001",
         input_price_usd=Decimal("0.000001"),
         output_price_usd=Decimal("0.000005"),
+        cache_read_price_usd=Decimal("0.0000001"),
+        cache_write_price_usd=Decimal("0.00000125"),
     )
     CLAUDE_OPUS_4_5 = ModelConfig(
         provider="anthropic",
         api_name="claude-opus-4-5-20251101",
         input_price_usd=Decimal("0.000005"),
         output_price_usd=Decimal("0.000025"),
+        cache_read_price_usd=Decimal("0.0000005"),
+        cache_write_price_usd=Decimal("0.00000625"),
     )
     CLAUDE_OPUS_4_6 = ModelConfig(
         provider="anthropic",
         api_name="claude-opus-4-6",
         input_price_usd=Decimal("0.000005"),
         output_price_usd=Decimal("0.000025"),
+        cache_read_price_usd=Decimal("0.0000005"),
+        cache_write_price_usd=Decimal("0.00000625"),
     )
     CLAUDE_OPUS_4_7 = ModelConfig(
         provider="anthropic",
         api_name="claude-opus-4-7",
         input_price_usd=Decimal("0.000005"),
         output_price_usd=Decimal("0.000025"),
+        cache_read_price_usd=Decimal("0.0000005"),
+        cache_write_price_usd=Decimal("0.00000625"),
         supports_temperature=False,
     )
     CLAUDE_OPUS_4_8 = ModelConfig(
@@ -734,6 +767,8 @@ class SupportedModel(Enum):
         api_name="claude-opus-4-8",
         input_price_usd=Decimal("0.000005"),
         output_price_usd=Decimal("0.000025"),
+        cache_read_price_usd=Decimal("0.0000005"),
+        cache_write_price_usd=Decimal("0.00000625"),
         supports_temperature=False,
     )
     # Claude Opus 5.5 — successor to Opus 5, GA 2026-09-22. Leads on agentic
@@ -746,6 +781,8 @@ class SupportedModel(Enum):
         api_name="claude-opus-5-5",
         input_price_usd=Decimal("0.000004"),
         output_price_usd=Decimal("0.00002"),
+        cache_read_price_usd=Decimal("0.0000002"),
+        cache_write_price_usd=Decimal("0.000005"),
         supports_temperature=False,
     )
     # Claude Opus 5 — the current Opus, a drop-in upgrade at Opus 4.8's pricing
@@ -756,6 +793,8 @@ class SupportedModel(Enum):
         api_name="claude-opus-5",
         input_price_usd=Decimal("0.000005"),
         output_price_usd=Decimal("0.000025"),
+        cache_read_price_usd=Decimal("0.0000005"),
+        cache_write_price_usd=Decimal("0.00000625"),
         supports_temperature=False,
     )
     # Claude Fable 5 — Anthropic's most capable widely released model (GA on the
@@ -766,6 +805,8 @@ class SupportedModel(Enum):
         api_name="claude-fable-5",
         input_price_usd=Decimal("0.00001"),
         output_price_usd=Decimal("0.00005"),
+        cache_read_price_usd=Decimal("0.000001"),
+        cache_write_price_usd=Decimal("0.0000125"),
         supports_temperature=False,
     )
     # Claude Fable 5.2 — successor to Fable 5.1, released 2026-11-09 at $8/$40
@@ -777,6 +818,8 @@ class SupportedModel(Enum):
         api_name="claude-fable-5-2",
         input_price_usd=Decimal("0.000008"),
         output_price_usd=Decimal("0.00004"),
+        cache_read_price_usd=Decimal("0.0000002"),
+        cache_write_price_usd=Decimal("0.00001"),
         supports_temperature=False,
     )
     # Claude Fable 5.1 — successor to Fable 5, GA on the first-party API from
@@ -788,6 +831,8 @@ class SupportedModel(Enum):
         api_name="claude-fable-5-1",
         input_price_usd=Decimal("0.00001"),
         output_price_usd=Decimal("0.00005"),
+        cache_read_price_usd=Decimal("0.00000025"),
+        cache_write_price_usd=Decimal("0.0000125"),
         supports_temperature=False,
     )
 
@@ -1281,6 +1326,10 @@ class SupportedModel(Enum):
     )
 
     # ── OpenRouter (OpenAI-compatible) ──────────────────────────────────
+    # Cache-read prices are each endpoint's ``input_cache_read`` in
+    # openrouter.ai/api/v1/models/<id>/endpoints (the pinned endpoint's, where
+    # one is pinned). None of these endpoints lists an ``input_cache_write``
+    # price: they cache automatically and bill a write as ordinary input.
     # AionLabs Aion 3.5 — multi-model roleplay/storytelling system built on
     # GLM, released 2026-09-23, 262K context. AionLabs is its only OpenRouter
     # provider, so there is nothing to pin. Rate from openrouter.ai/api/v1/
@@ -1291,6 +1340,7 @@ class SupportedModel(Enum):
         api_name="aion-labs/aion-3.5",
         input_price_usd=Decimal("0.000003"),
         output_price_usd=Decimal("0.000006"),
+        cache_read_price_usd=Decimal("0.00000075"),
     )
     # Amazon Ergo 1.0 — open-weight agentic reasoning MoE (1.1T total / 55B
     # active), released 2026-12-01, 1M context, 131K max output, text only.
@@ -1305,6 +1355,7 @@ class SupportedModel(Enum):
         api_name="amazon/ergo-1.0",
         input_price_usd=Decimal("0.000001"),
         output_price_usd=Decimal("0.000003"),
+        cache_read_price_usd=Decimal("0.00000003"),
         supports_temperature=False,
         openrouter_provider="amazon-bedrock/global",
     )
@@ -1340,6 +1391,7 @@ class SupportedModel(Enum):
         api_name="nousresearch/hermes-4-405b",
         input_price_usd=Decimal("0.000001"),
         output_price_usd=Decimal("0.000003"),
+        cache_read_price_usd=Decimal("0.0000002"),
     )
     # Rate from openrouter.ai/api/v1/models, which is authoritative for both
     # price and availability.
@@ -1348,6 +1400,7 @@ class SupportedModel(Enum):
         api_name="tencent/hy3",
         input_price_usd=Decimal("0.000000132"),
         output_price_usd=Decimal("0.000000528"),
+        cache_read_price_usd=Decimal("0.000000033"),
     )
 
     # ── Z.ai (Model API, OpenAI-compatible) ─────────────────────────────

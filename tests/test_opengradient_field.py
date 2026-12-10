@@ -79,6 +79,47 @@ class TestChatNonStreamingOpengradient(unittest.TestCase):
         self.assertIn("opengradient", resp)
         self.assertEqual(resp["opengradient"]["cost_opg"], "12345")
 
+    def test_cached_tokens_surface_in_usage(self):
+        """Cached input rides in usage.prompt_tokens_details, OpenAI's shape,
+        and the cost calculator sees the cache split."""
+        from tee_gateway.controllers import chat_controller
+
+        fake_response = MagicMock()
+        fake_response.content = "hello"
+        fake_response.tool_calls = None
+        fake_model = MagicMock()
+        fake_model.invoke.return_value = fake_response
+        usage = dict(_FAKE_USAGE, cache_read_tokens=8, cache_write_tokens=0)
+        compute = MagicMock(return_value=_fake_cost())
+
+        with (
+            patch.object(
+                chat_controller, "get_chat_model_cached", return_value=fake_model
+            ),
+            patch.object(chat_controller, "extract_usage", return_value=usage),
+            patch.object(chat_controller, "compute_session_cost", compute),
+            patch.object(
+                chat_controller, "get_tee_keys", return_value=_fake_tee_keys()
+            ),
+            patch.object(
+                chat_controller,
+                "compute_tee_msg_hash",
+                return_value=(b"h", "ih", "oh"),
+            ),
+        ):
+            resp = chat_controller._create_non_streaming_response(_chat_request())
+
+        self.assertEqual(
+            resp["usage"],
+            {
+                "prompt_tokens": 10,
+                "completion_tokens": 20,
+                "total_tokens": 30,
+                "prompt_tokens_details": {"cached_tokens": 8},
+            },
+        )
+        self.assertEqual(compute.call_args.args[1]["cache_read_tokens"], 8)
+
     def test_xai_non_streaming_disables_provider_streaming(self):
         from tee_gateway.controllers import chat_controller
 

@@ -686,9 +686,10 @@ class TestModelRegistry(unittest.TestCase):
         cfg = get_model_config("deepseek-v4-pro")
         self.assertEqual(cfg.provider, "openrouter")
         self.assertEqual(cfg.api_name, "deepseek/deepseek-v4-pro-0813")
-        self.assertEqual(cfg.openrouter_provider, "together")
-        self.assertEqual(cfg.input_price_usd, Decimal("0.00000132"))
-        self.assertEqual(cfg.output_price_usd, Decimal("0.00000396"))
+        self.assertEqual(cfg.openrouter_provider, "relace")
+        self.assertEqual(cfg.input_price_usd, Decimal("0.00000055"))
+        self.assertEqual(cfg.output_price_usd, Decimal("0.000002"))
+        self.assertEqual(cfg.cache_read_price_usd, Decimal("0.0000003"))
 
     def test_deepseek_v4_pro_aliases_resolve(self):
         for alias in (
@@ -1507,8 +1508,8 @@ class TestCalculateSessionCostOPG(unittest.TestCase):
         cost = self._calc("deepseek-v4-pro", 1000, 500)
         expected = _expected_cost_opg("deepseek-v4-pro", 1000, 500)
         self.assertEqual(cost, expected)
-        # 1000*0.00000132 + 500*0.00000396 = 0.00132 + 0.00198 = 0.0033 USD
-        self.assertEqual(cost, 3_300_000_000_000_000)
+        # 1000*0.00000055 + 500*0.000002 = 0.00055 + 0.001 = 0.00155 USD
+        self.assertEqual(cost, 1_550_000_000_000_000)
 
     # ── OpenRouter ─────────────────────────────────────────────────────────
 

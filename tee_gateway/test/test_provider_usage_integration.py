@@ -18,7 +18,9 @@ from __future__ import annotations
 import base64
 import json
 import os
+import time
 import unittest
+import uuid
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, cast
@@ -27,13 +29,18 @@ from unittest.mock import MagicMock, patch
 from tee_gateway import image_generation
 from tee_gateway.config import ProviderConfig
 from tee_gateway.controllers import chat_controller, ohttp_controller
-from tee_gateway.llm_backend import set_provider_config
+from tee_gateway.llm_backend import invoke_chat, set_provider_config, stream_chat
 from tee_gateway.model_registry import get_model_config
-from tee_gateway.models import ChatCompletionRequestUserMessage
+from tee_gateway.models import (
+    ChatCompletionRequestAssistantMessage,
+    ChatCompletionRequestSystemMessage,
+    ChatCompletionRequestUserMessage,
+)
 from tee_gateway.models.create_chat_completion_request import (
     CreateChatCompletionRequest,
 )
 from tee_gateway.price_feed import set_price_feed
+from tee_gateway.pricing import compute_session_cost
 
 if os.getenv("RUN_PROVIDER_INTEGRATION_TESTS") != "1":
     raise unittest.SkipTest(
@@ -417,6 +424,193 @@ class TestLiveProviderUsageBilling(unittest.TestCase):
                 billing_frame = ohttp_controller._build_billing_frame(final)
                 self.assertTrue(
                     billing_frame.startswith(ohttp_controller.OHTTP_BILLING_FRAME_MAGIC)
+                )
+
+    def test_provider_reported_usd_cost_non_streaming_and_streaming(self) -> None:
+        """Verify OpenRouter (usage.cost) and xAI (cost_in_usd_ticks) populate
+        usage['provider_cost_usd'] on both non-streaming and streaming calls,
+        that compute_session_cost bills that exact figure, and that its units
+        match the local registry within a tight sanity band on pinned models."""
+        cases = (
+            ("x-ai", "grok-4.3", True),
+            ("openrouter", "deepseek-v4-pro", True),
+            ("openrouter", "hy3", False),
+        )
+        messages = [{"role": "user", "content": "Reply with exactly: OK"}]
+        for provider, model, check_registry_ratio in cases:
+            for stream in (False, True):
+                with self.subTest(provider=provider, model=model, stream=stream):
+                    if stream:
+                        usage: dict[str, Any] | None = None
+                        for chunk in stream_chat(
+                            messages,
+                            model=model,
+                            temperature=0.0,
+                            max_tokens=128,
+                            enable_prompt_cache=False,
+                        ):
+                            if chunk.usage is not None:
+                                usage = chunk.usage
+                    else:
+                        result = invoke_chat(
+                            messages,
+                            model=model,
+                            temperature=0.0,
+                            max_tokens=128,
+                            enable_prompt_cache=False,
+                        )
+                        usage = result.usage
+
+                    self.assertIsNotNone(usage, f"Missing usage for {model}")
+                    assert usage is not None
+                    provider_usd = usage.get("provider_cost_usd")
+                    self.assertIsInstance(
+                        provider_usd,
+                        Decimal,
+                        f"{provider}/{model} (stream={stream}) did not report provider_cost_usd: {usage}",
+                    )
+                    assert isinstance(provider_usd, Decimal)
+                    self.assertGreater(provider_usd, Decimal(0))
+
+                    # compute_session_cost must bill the exact provider USD
+                    # (up to 1 wei OPG ROUND_CEILING).
+                    settled = compute_session_cost(model, usage)
+                    self.assertIsNotNone(settled)
+                    assert settled is not None
+                    self.assertGreaterEqual(settled.cost_usd, provider_usd)
+                    self.assertLess(
+                        settled.cost_usd - provider_usd,
+                        Decimal("0.000000000001"),
+                    )
+
+                    # Catch any unit/scaling bug (e.g. ticks off by 10x) by
+                    # comparing against the local registry estimate on pinned
+                    # models.
+                    if check_registry_ratio:
+                        without_provider_cost = {
+                            k: v for k, v in usage.items() if k != "provider_cost_usd"
+                        }
+                        registry_est = compute_session_cost(
+                            model, without_provider_cost
+                        )
+                        self.assertIsNotNone(registry_est)
+                        assert registry_est is not None
+                        ratio = provider_usd / registry_est.cost_usd
+                        self.assertGreaterEqual(
+                            ratio,
+                            Decimal("0.25"),
+                            f"provider_cost_usd={provider_usd} vs registry={registry_est.cost_usd} ({usage})",
+                        )
+                        self.assertLessEqual(
+                            ratio,
+                            Decimal("4.0"),
+                            f"provider_cost_usd={provider_usd} vs registry={registry_est.cost_usd} ({usage})",
+                        )
+
+    def test_prompt_caching_hits_and_reduces_cost(self) -> None:
+        """Two consecutive turns with a shared >2,000-token prefix must hit the
+        prompt cache on turn 2 and bill strictly less than uncached token math
+        on both Anthropic (5m automatic cache) and xAI (conversation_cache_key
+        + cost_in_usd_ticks)."""
+        nonce = uuid.uuid4().hex
+        # ~2,200 tokens of deterministic text — safely above Anthropic Sonnet
+        # 4.5's 1,024-token minimum and xAI's prefix cache minimum.
+        shared_prefix = (
+            f"Reference dossier nonce {nonce}. Keep replies to one word.\n"
+            + "\n".join(
+                f"Entry {i:03d}: Synthetic calibration record {nonce}-{i} "
+                f"documenting deterministic enclave benchmark parameter alpha-{i}."
+                for i in range(160)
+            )
+        )
+
+        for provider, model in (
+            ("anthropic", "claude-sonnet-4-5"),
+            ("x-ai", "grok-4.3"),
+        ):
+            with self.subTest(provider=provider, model=model):
+                turn1_messages: list[Any] = [
+                    ChatCompletionRequestSystemMessage(
+                        role="system", content=shared_prefix
+                    ),
+                    ChatCompletionRequestUserMessage(
+                        role="user", content="Reply with the single word: ALPHA"
+                    ),
+                ]
+                turn1_req = CreateChatCompletionRequest(
+                    model=model,
+                    messages=turn1_messages,
+                    max_tokens=64,
+                    temperature=0,
+                    stream=False,
+                )
+                with patch.object(
+                    chat_controller, "get_tee_keys", return_value=self.tee_keys
+                ):
+                    turn1 = chat_controller._create_non_streaming_response(turn1_req)
+
+                self.assertIsInstance(turn1, dict, turn1)
+                self.assertNotIn("error", turn1)
+                _assert_usage_and_cost(self, turn1, model)
+                turn1_reply = turn1["choices"][0]["message"]["content"]
+                self.assertTrue(turn1_reply)
+                if provider == "anthropic":
+                    t1_details = turn1["usage"].get("prompt_tokens_details") or {}
+                    self.assertGreater(
+                        int(t1_details.get("cache_write_tokens") or 0),
+                        0,
+                        f"Expected Anthropic turn 1 cache write: {turn1['usage']}",
+                    )
+
+                time.sleep(0.5)
+
+                turn2_messages: list[Any] = [
+                    *turn1_messages,
+                    ChatCompletionRequestAssistantMessage(
+                        role="assistant", content=turn1_reply
+                    ),
+                    ChatCompletionRequestUserMessage(
+                        role="user", content="Reply with the single word: BETA"
+                    ),
+                ]
+                turn2_req = CreateChatCompletionRequest(
+                    model=model,
+                    messages=turn2_messages,
+                    max_tokens=64,
+                    temperature=0,
+                    stream=False,
+                )
+                with patch.object(
+                    chat_controller, "get_tee_keys", return_value=self.tee_keys
+                ):
+                    turn2 = chat_controller._create_non_streaming_response(turn2_req)
+
+                self.assertIsInstance(turn2, dict, turn2)
+                self.assertNotIn("error", turn2)
+                _assert_usage_and_cost(self, turn2, model)
+
+                t2_usage = turn2["usage"]
+                t2_details = t2_usage.get("prompt_tokens_details") or {}
+                cached_tokens = int(t2_details.get("cached_tokens") or 0)
+                self.assertGreater(
+                    cached_tokens,
+                    0,
+                    f"Expected {provider} turn 2 cache hit: {t2_usage}",
+                )
+
+                # Turn 2's billed USD must be strictly lower than full uncached
+                # input+output pricing, proving the cache discount flows all the
+                # way into opengradient.cost_usd.
+                cfg = get_model_config(model)
+                uncached_usd = (
+                    Decimal(t2_usage["prompt_tokens"]) * cfg.input_price_usd
+                    + Decimal(t2_usage["completion_tokens"]) * cfg.output_price_usd
+                )
+                settled_usd = Decimal(turn2["opengradient"]["cost_usd"])
+                self.assertLess(
+                    settled_usd,
+                    uncached_usd,
+                    f"Expected cached cost {settled_usd} < uncached {uncached_usd} ({t2_usage})",
                 )
 
 

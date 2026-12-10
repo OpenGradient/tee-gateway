@@ -91,12 +91,19 @@ IMAGE_MODELS = (
 
 CHAT_MODELS = PROVIDER_SMOKE_MODELS + NEW_CHAT_MODELS
 ALL_LIVE_MODELS = CHAT_MODELS + IMAGE_MODELS
+ALL_PROVIDER_SECRETS = tuple(sorted({case.secret_name for case in ALL_LIVE_MODELS}))
 
-_missing_secrets = sorted(
-    {case.secret_name for case in ALL_LIVE_MODELS if not os.getenv(case.secret_name)}
-)
-if _missing_secrets:
-    raise RuntimeError("Missing provider API keys: " + ", ".join(_missing_secrets))
+
+def _has_key(secret_name: str) -> bool:
+    return bool(os.getenv(secret_name))
+
+
+_configured_secrets = [name for name in ALL_PROVIDER_SECRETS if _has_key(name)]
+if not _configured_secrets:
+    raise RuntimeError(
+        "No provider API keys configured. Set at least one of: "
+        + ", ".join(ALL_PROVIDER_SECRETS)
+    )
 
 
 class _FixedPriceFeed:
@@ -292,15 +299,15 @@ class TestLiveProviderUsageBilling(unittest.TestCase):
     def setUpClass(cls) -> None:
         set_provider_config(
             ProviderConfig(
-                openai_api_key=os.environ["OPENAI_API_KEY"],
-                anthropic_api_key=os.environ["ANTHROPIC_API_KEY"],
-                google_api_key=os.environ["GOOGLE_API_KEY"],
-                xai_api_key=os.environ["XAI_API_KEY"],
-                bytedance_api_key=os.environ["ARK_API_KEY"],
-                openrouter_api_key=os.environ["OPENROUTER_API_KEY"],
-                zai_api_key=os.environ["ZAI_API_KEY"],
-                abliteration_api_key=os.environ["ABLITERATION_API_KEY"],
-                wavespeed_api_key=os.environ["WAVESPEED_API_KEY"],
+                openai_api_key=os.getenv("OPENAI_API_KEY") or None,
+                anthropic_api_key=os.getenv("ANTHROPIC_API_KEY") or None,
+                google_api_key=os.getenv("GOOGLE_API_KEY") or None,
+                xai_api_key=os.getenv("XAI_API_KEY") or None,
+                bytedance_api_key=os.getenv("ARK_API_KEY") or None,
+                openrouter_api_key=os.getenv("OPENROUTER_API_KEY") or None,
+                zai_api_key=os.getenv("ZAI_API_KEY") or None,
+                abliteration_api_key=os.getenv("ABLITERATION_API_KEY") or None,
+                wavespeed_api_key=os.getenv("WAVESPEED_API_KEY") or None,
             )
         )
         set_price_feed(_FixedPriceFeed())  # type: ignore[arg-type]
@@ -311,7 +318,10 @@ class TestLiveProviderUsageBilling(unittest.TestCase):
         self.tee_keys.get_tee_id.return_value = "00" * 32
 
     def test_non_streaming_usage_and_cost_for_chat_models(self) -> None:
-        for case in CHAT_MODELS:
+        cases = [c for c in CHAT_MODELS if _has_key(c.secret_name)]
+        if not cases:
+            self.skipTest("No chat provider API keys configured")
+        for case in cases:
             with self.subTest(provider=case.provider, model=case.model):
                 with patch.object(
                     chat_controller,
@@ -329,7 +339,10 @@ class TestLiveProviderUsageBilling(unittest.TestCase):
                 _assert_cost_headers(self, response)
 
     def test_streaming_usage_and_cost_for_chat_models(self) -> None:
-        for case in CHAT_MODELS:
+        cases = [c for c in CHAT_MODELS if _has_key(c.secret_name)]
+        if not cases:
+            self.skipTest("No chat provider API keys configured")
+        for case in cases:
             with self.subTest(provider=case.provider, model=case.model):
                 with patch.object(
                     chat_controller,
@@ -364,7 +377,10 @@ class TestLiveProviderUsageBilling(unittest.TestCase):
                 )
 
     def test_non_streaming_image_models_return_images_and_cost(self) -> None:
-        for case in IMAGE_MODELS:
+        cases = [c for c in IMAGE_MODELS if _has_key(c.secret_name)]
+        if not cases:
+            self.skipTest("No image provider API keys configured")
+        for case in cases:
             with self.subTest(provider=case.provider, model=case.model):
                 with (
                     patch.object(
@@ -389,7 +405,10 @@ class TestLiveProviderUsageBilling(unittest.TestCase):
                 _assert_cost_headers(self, response)
 
     def test_streaming_image_models_return_images_and_billing_frame(self) -> None:
-        for case in IMAGE_MODELS:
+        cases = [c for c in IMAGE_MODELS if _has_key(c.secret_name)]
+        if not cases:
+            self.skipTest("No image provider API keys configured")
+        for case in cases:
             with self.subTest(provider=case.provider, model=case.model):
                 with (
                     patch.object(
@@ -431,13 +450,16 @@ class TestLiveProviderUsageBilling(unittest.TestCase):
         usage['provider_cost_usd'] on both non-streaming and streaming calls,
         that compute_session_cost bills that exact figure, and that its units
         match the local registry within a tight sanity band on pinned models."""
-        cases = (
-            ("x-ai", "grok-4.3", True),
-            ("openrouter", "deepseek-v4-pro", True),
-            ("openrouter", "hy3", False),
+        all_cases = (
+            ("x-ai", "grok-4.3", "XAI_API_KEY", True),
+            ("openrouter", "deepseek-v4-pro", "OPENROUTER_API_KEY", True),
+            ("openrouter", "hy3", "OPENROUTER_API_KEY", False),
         )
+        cases = [c for c in all_cases if _has_key(c[2])]
+        if not cases:
+            self.skipTest("Neither XAI_API_KEY nor OPENROUTER_API_KEY is configured")
         messages = [{"role": "user", "content": "Reply with exactly: OK"}]
-        for provider, model, check_registry_ratio in cases:
+        for provider, model, _secret, check_registry_ratio in cases:
             for stream in (False, True):
                 with self.subTest(provider=provider, model=model, stream=stream):
                     if stream:
@@ -512,6 +534,13 @@ class TestLiveProviderUsageBilling(unittest.TestCase):
         prompt cache on turn 2 and bill strictly less than uncached token math
         on both Anthropic (5m automatic cache) and xAI (conversation_cache_key
         + cost_in_usd_ticks)."""
+        all_cache_cases = (
+            ("anthropic", "claude-sonnet-4-5", "ANTHROPIC_API_KEY"),
+            ("x-ai", "grok-4.3", "XAI_API_KEY"),
+        )
+        cache_cases = [c for c in all_cache_cases if _has_key(c[2])]
+        if not cache_cases:
+            self.skipTest("Neither ANTHROPIC_API_KEY nor XAI_API_KEY is configured")
         nonce = uuid.uuid4().hex
         # ~2,200 tokens of deterministic text — safely above Anthropic Sonnet
         # 4.5's 1,024-token minimum and xAI's prefix cache minimum.
@@ -524,10 +553,7 @@ class TestLiveProviderUsageBilling(unittest.TestCase):
             )
         )
 
-        for provider, model in (
-            ("anthropic", "claude-sonnet-4-5"),
-            ("x-ai", "grok-4.3"),
-        ):
+        for provider, model, _secret in cache_cases:
             with self.subTest(provider=provider, model=model):
                 turn1_messages: list[Any] = [
                     ChatCompletionRequestSystemMessage(

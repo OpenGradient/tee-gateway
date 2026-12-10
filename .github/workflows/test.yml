@@ -49,15 +49,26 @@ jobs:
       - name: Check provider API keys
         shell: bash
         run: |
+          configured=()
+          missing=()
           for name in \
             OPENAI_API_KEY ANTHROPIC_API_KEY GOOGLE_API_KEY XAI_API_KEY \
             ARK_API_KEY OPENROUTER_API_KEY ZAI_API_KEY ABLITERATION_API_KEY WAVESPEED_API_KEY
           do
-            if [[ -z "${!name}" ]]; then
-              echo "Missing required repository secret: $name" >&2
-              exit 1
+            if [[ -n "${!name}" ]]; then
+              configured+=("$name")
+            else
+              missing+=("$name")
             fi
           done
+          echo "Configured provider keys (${#configured[@]}): ${configured[*]:-none}"
+          if (( ${#missing[@]} > 0 )); then
+            echo "Skipping unconfigured provider keys (${#missing[@]}): ${missing[*]}"
+          fi
+          if (( ${#configured[@]} == 0 )); then
+            echo "At least one provider API key secret must be configured to run live-provider-usage." >&2
+            exit 1
+          fi
       - name: Run live provider usage tests
         run: >-
           uv run --group test pytest

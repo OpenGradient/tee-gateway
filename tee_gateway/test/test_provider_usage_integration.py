@@ -1308,6 +1308,55 @@ class TestLiveProviderUsageBilling(unittest.TestCase):
                         f"/v1/completions should not trigger Anthropic cache writes: {response['usage']}",
                     )
 
+    def test_xai_grok_reasoning_effort_low_non_streaming_and_streaming(self) -> None:
+        """Exercise the exact production chat-app payload for grok-4.3 and
+        grok-4.7 (reasoning_effort='low', temperature=0.7, prompt_cache_key)
+        in both non-streaming and streaming modes over xai_http_client
+        (HTTP/1.1), asserting valid reply text, usage, exact xAI cost, and
+        OHTTP billing headers."""
+        if not _has_key("XAI_API_KEY"):
+            self.skipTest("XAI_API_KEY not configured")
+
+        for model in ("grok-4.3", "grok-4.7"):
+            for stream in (False, True):
+                with self.subTest(model=model, stream=stream):
+                    req = chat_controller._parse_chat_request(
+                        {
+                            "model": model,
+                            "messages": [
+                                {
+                                    "role": "user",
+                                    "content": "What is 2 + 2? Reply with just the number.",
+                                }
+                            ],
+                            "max_tokens": 512,
+                            "temperature": 0.7,
+                            "reasoning_effort": "low",
+                            "stream": stream,
+                        }
+                    )
+                    with patch.object(
+                        chat_controller, "get_tee_keys", return_value=self.tee_keys
+                    ):
+                        if stream:
+                            resp = chat_controller._create_streaming_response(req)
+                            events = _stream_events(resp)
+                            final = events[-1]
+                            reply_text = _collect_stream_text(events)
+                        else:
+                            final = chat_controller._create_non_streaming_response(req)
+                            self.assertIsInstance(final, dict, final)
+                            reply_text = final["choices"][0]["message"]["content"]
+
+                    self.assertNotIn("error", final)
+                    self.assertIn(
+                        "4",
+                        reply_text,
+                        f"{model} (stream={stream}) unexpected reply: {reply_text!r}",
+                    )
+                    _assert_usage_and_cost(self, final, model)
+                    _assert_cost_headers(self, final)
+
 
 if __name__ == "__main__":
     unittest.main()

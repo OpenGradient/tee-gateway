@@ -478,6 +478,25 @@ def invoke(
             finish_reason=finish_reason,
         )
 
+    if provider == "x-ai":
+        # xAI is always called as a stream, also when the caller asked for a
+        # single response: the deltas are gathered into one result here.
+        # LangChain's ChatXAI did the same (``streaming=True``). A
+        # ``stream=False`` call holds the HTTP/2 connection silent for as long
+        # as Grok reasons, and when this adapter replaced LangChain on
+        # 2026-12-10, about 2% of non-streaming grok-4.3 requests started
+        # failing with ``APIConnectionError: Connection error.`` from xAI,
+        # with none in the 30 hours before.
+        return _collect_stream(
+            stream(
+                messages,
+                opts,
+                api_key=api_key,
+                base_url=base_url,
+                http_client=http_client,
+            )
+        )
+
     payload = build_chat_payload(messages, opts, stream=False)
     completion = client.chat.completions.create(**payload)
     choice = completion.choices[0]
@@ -509,6 +528,60 @@ def invoke(
     )
 
 
+def _close_stream(stream_obj: Any) -> None:
+    close = getattr(stream_obj, "close", None)
+    if callable(close):
+        close()
+
+
+def _collect_stream(chunks: Iterator[StreamChunk]) -> ChatResult:
+    """Gather a provider stream into the result a non-streaming call returns.
+
+    Text is concatenated; tool-call fragments are joined per ``index`` (the
+    first fragment carries the id and name, later ones append arguments);
+    usage is the last snapshot, as in the streaming controller.
+    """
+    text_parts: list[str] = []
+    calls: dict[int, dict[str, Any]] = {}
+    usage: Optional[dict[str, Any]] = None
+    finish_reason: Optional[str] = None
+    try:
+        for chunk in chunks:
+            if chunk.text:
+                text_parts.append(chunk.text)
+            for delta in chunk.tool_call_deltas:
+                call = calls.setdefault(
+                    delta.get("index", 0),
+                    {
+                        "id": "",
+                        "type": "function",
+                        "function": {"name": "", "arguments": ""},
+                    },
+                )
+                if delta.get("id"):
+                    call["id"] = delta["id"]
+                if delta.get("name"):
+                    call["function"]["name"] = delta["name"]
+                if delta.get("arguments"):
+                    call["function"]["arguments"] += delta["arguments"]
+            if chunk.usage is not None:
+                usage = chunk.usage
+            if chunk.finish_reason:
+                finish_reason = chunk.finish_reason
+    finally:
+        _close_stream(chunks)
+    tool_calls = [calls[index] for index in sorted(calls)]
+    for call in tool_calls:
+        if not call["function"]["arguments"]:
+            call["function"]["arguments"] = "{}"
+    return ChatResult(
+        content="".join(text_parts),
+        tool_calls=tool_calls,
+        usage=usage,
+        finish_reason="tool_calls" if tool_calls else (finish_reason or "stop"),
+    )
+
+
 def stream(
     messages: list[dict[str, Any]],
     opts: ChatRequestOptions,
@@ -526,86 +599,94 @@ def stream(
         resp_stream = client.responses.create(**payload)
         call_indices: dict[str, int] = {}
         next_idx = 0
-        for event in resp_stream:
-            etype = getattr(event, "type", None)
-            if etype == "response.output_text.delta":
-                delta = getattr(event, "delta", "") or ""
-                if delta:
-                    yield StreamChunk(text=delta)
-            elif etype == "response.output_item.added":
-                item = getattr(event, "item", None)
-                if getattr(item, "type", None) == "function_call":
-                    item_id = getattr(item, "id", "") or ""
-                    idx = next_idx
-                    next_idx += 1
-                    if item_id:
-                        call_indices[item_id] = idx
-                    yield StreamChunk(
-                        tool_call_deltas=[
-                            {
-                                "index": idx,
-                                "id": getattr(item, "call_id", "") or item_id,
-                                "name": getattr(item, "name", "") or "",
-                                "arguments": "",
-                            }
-                        ]
+        try:
+            for event in resp_stream:
+                etype = getattr(event, "type", None)
+                if etype == "response.output_text.delta":
+                    delta = getattr(event, "delta", "") or ""
+                    if delta:
+                        yield StreamChunk(text=delta)
+                elif etype == "response.output_item.added":
+                    item = getattr(event, "item", None)
+                    if getattr(item, "type", None) == "function_call":
+                        item_id = getattr(item, "id", "") or ""
+                        idx = next_idx
+                        next_idx += 1
+                        if item_id:
+                            call_indices[item_id] = idx
+                        yield StreamChunk(
+                            tool_call_deltas=[
+                                {
+                                    "index": idx,
+                                    "id": getattr(item, "call_id", "") or item_id,
+                                    "name": getattr(item, "name", "") or "",
+                                    "arguments": "",
+                                }
+                            ]
+                        )
+                elif etype == "response.function_call_arguments.delta":
+                    item_id = getattr(event, "item_id", "") or ""
+                    idx = call_indices.get(item_id, 0)
+                    delta = getattr(event, "delta", "") or ""
+                    if delta:
+                        yield StreamChunk(
+                            tool_call_deltas=[
+                                {
+                                    "index": idx,
+                                    "id": "",
+                                    "name": "",
+                                    "arguments": delta,
+                                }
+                            ]
+                        )
+                elif etype == "response.completed":
+                    resp_obj = getattr(event, "response", None)
+                    usage = extract_openai_usage(
+                        getattr(resp_obj, "usage", None), provider=provider
                     )
-            elif etype == "response.function_call_arguments.delta":
-                item_id = getattr(event, "item_id", "") or ""
-                idx = call_indices.get(item_id, 0)
-                delta = getattr(event, "delta", "") or ""
-                if delta:
-                    yield StreamChunk(
-                        tool_call_deltas=[
-                            {
-                                "index": idx,
-                                "id": "",
-                                "name": "",
-                                "arguments": delta,
-                            }
-                        ]
-                    )
-            elif etype == "response.completed":
-                resp_obj = getattr(event, "response", None)
-                usage = extract_openai_usage(
-                    getattr(resp_obj, "usage", None), provider=provider
-                )
-                if usage is not None:
-                    yield StreamChunk(usage=usage)
+                    if usage is not None:
+                        yield StreamChunk(usage=usage)
+        finally:
+            _close_stream(resp_stream)
         return
 
     payload = build_chat_payload(messages, opts, stream=True)
     chunk_stream = client.chat.completions.create(**payload)
-    for chunk in chunk_stream:
-        text = ""
-        tc_deltas: list[dict[str, Any]] = []
-        finish_reason: Optional[str] = None
-        choices = getattr(chunk, "choices", None) or []
-        if choices:
-            choice = choices[0]
-            finish_reason = getattr(choice, "finish_reason", None)
-            delta_obj = getattr(choice, "delta", None)
-            if delta_obj is not None:
-                text = getattr(delta_obj, "content", None) or ""
-                for tc in getattr(delta_obj, "tool_calls", None) or []:
-                    func = getattr(tc, "function", None)
-                    tc_deltas.append(
-                        {
-                            "index": getattr(tc, "index", 0) or 0,
-                            "id": getattr(tc, "id", None) or "",
-                            "name": (getattr(func, "name", None) or "")
-                            if func is not None
-                            else "",
-                            "arguments": (getattr(func, "arguments", None) or "")
-                            if func is not None
-                            else "",
-                        }
-                    )
-        usage = extract_openai_usage(getattr(chunk, "usage", None), provider=provider)
-        if text or tc_deltas or usage is not None or finish_reason:
-            yield StreamChunk(
-                text=text,
-                tool_call_deltas=tc_deltas,
-                usage=usage,
-                finish_reason=finish_reason,
+    try:
+        for chunk in chunk_stream:
+            text = ""
+            tc_deltas: list[dict[str, Any]] = []
+            finish_reason: Optional[str] = None
+            choices = getattr(chunk, "choices", None) or []
+            if choices:
+                choice = choices[0]
+                finish_reason = getattr(choice, "finish_reason", None)
+                delta_obj = getattr(choice, "delta", None)
+                if delta_obj is not None:
+                    text = getattr(delta_obj, "content", None) or ""
+                    for tc in getattr(delta_obj, "tool_calls", None) or []:
+                        func = getattr(tc, "function", None)
+                        tc_deltas.append(
+                            {
+                                "index": getattr(tc, "index", 0) or 0,
+                                "id": getattr(tc, "id", None) or "",
+                                "name": (getattr(func, "name", None) or "")
+                                if func is not None
+                                else "",
+                                "arguments": (getattr(func, "arguments", None) or "")
+                                if func is not None
+                                else "",
+                            }
+                        )
+            usage = extract_openai_usage(
+                getattr(chunk, "usage", None), provider=provider
             )
+            if text or tc_deltas or usage is not None or finish_reason:
+                yield StreamChunk(
+                    text=text,
+                    tool_call_deltas=tc_deltas,
+                    usage=usage,
+                    finish_reason=finish_reason,
+                )
+    finally:
+        _close_stream(chunk_stream)

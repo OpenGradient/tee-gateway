@@ -139,12 +139,17 @@ def set_provider_config(config: ProviderConfig) -> None:
         http2=True,
         follow_redirects=False,
     )
+    # HTTP/1.1 only for xAI: httpcore multiplexes all concurrent requests on a
+    # single HTTP/2 connection per host, so one edge reset/GOAWAY/EOF aborts
+    # every in-flight Grok stream at once (seen as bursts of APIConnectionError
+    # and missing-cost streams across users). HTTP/1.1 isolates each request to
+    # its own connection and detects half-closed sockets before reuse.
     xai_http_client = httpx.Client(
         base_url=XAI_BASE_URL,
         headers={"Authorization": f"Bearer {config.xai_api_key or ''}"},
         timeout=_TIMEOUT,
         limits=_LIMITS,
-        http2=True,
+        http2=False,
         follow_redirects=False,
     )
     # HTTP/1.1 only for BytePlus: its ap-southeast edge terminates idle/aged

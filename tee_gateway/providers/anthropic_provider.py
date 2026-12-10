@@ -393,81 +393,88 @@ def stream(
     tool_idx_by_block: dict[int, int] = {}
     next_tool_idx = 0
 
-    for event in event_stream:
-        etype = getattr(event, "type", None)
-        if etype == "message_start":
-            msg_obj = getattr(event, "message", None)
-            raw_u = as_mapping(getattr(msg_obj, "usage", None))
-            if raw_u is not None:
-                initial_usage = extract_anthropic_usage(raw_u)
-                if initial_usage is not None:
-                    start_usage_raw = {
-                        "input_tokens": _int_or_zero(raw_u.get("input_tokens")),
-                        "cache_read_input_tokens": initial_usage["cache_read_tokens"],
-                        "cache_creation_input_tokens": initial_usage[
-                            "cache_write_tokens"
-                        ],
-                        "output_tokens": initial_usage["completion_tokens"],
-                    }
-                    yield StreamChunk(usage=initial_usage)
-
-        elif etype == "content_block_start":
-            block = getattr(event, "content_block", None)
-            btype = getattr(block, "type", None)
-            if btype == "text":
-                text = getattr(block, "text", "") or ""
-                if text:
-                    yield StreamChunk(text=text)
-            elif btype == "tool_use":
-                block_index = getattr(event, "index", 0) or 0
-                tc_idx = next_tool_idx
-                next_tool_idx += 1
-                tool_idx_by_block[block_index] = tc_idx
-                parsed_input = getattr(block, "input", None)
-                initial_args = (
-                    json.dumps(parsed_input)
-                    if isinstance(parsed_input, dict) and parsed_input
-                    else ""
-                )
-                yield StreamChunk(
-                    tool_call_deltas=[
-                        {
-                            "index": tc_idx,
-                            "id": getattr(block, "id", "") or "",
-                            "name": getattr(block, "name", "") or "",
-                            "arguments": initial_args,
+    try:
+        for event in event_stream:
+            etype = getattr(event, "type", None)
+            if etype == "message_start":
+                msg_obj = getattr(event, "message", None)
+                raw_u = as_mapping(getattr(msg_obj, "usage", None))
+                if raw_u is not None:
+                    initial_usage = extract_anthropic_usage(raw_u)
+                    if initial_usage is not None:
+                        start_usage_raw = {
+                            "input_tokens": _int_or_zero(raw_u.get("input_tokens")),
+                            "cache_read_input_tokens": initial_usage[
+                                "cache_read_tokens"
+                            ],
+                            "cache_creation_input_tokens": initial_usage[
+                                "cache_write_tokens"
+                            ],
+                            "output_tokens": initial_usage["completion_tokens"],
                         }
-                    ]
-                )
+                        yield StreamChunk(usage=initial_usage)
 
-        elif etype == "content_block_delta":
-            delta = getattr(event, "delta", None)
-            dtype = getattr(delta, "type", None)
-            if dtype == "text_delta":
-                text = getattr(delta, "text", "") or ""
-                if text:
-                    yield StreamChunk(text=text)
-            elif dtype == "input_json_delta":
-                block_index = getattr(event, "index", 0) or 0
-                tc_idx = tool_idx_by_block.get(block_index, 0)
-                partial = getattr(delta, "partial_json", "") or ""
-                if partial:
+            elif etype == "content_block_start":
+                block = getattr(event, "content_block", None)
+                btype = getattr(block, "type", None)
+                if btype == "text":
+                    text = getattr(block, "text", "") or ""
+                    if text:
+                        yield StreamChunk(text=text)
+                elif btype == "tool_use":
+                    block_index = getattr(event, "index", 0) or 0
+                    tc_idx = next_tool_idx
+                    next_tool_idx += 1
+                    tool_idx_by_block[block_index] = tc_idx
+                    parsed_input = getattr(block, "input", None)
+                    initial_args = (
+                        json.dumps(parsed_input)
+                        if isinstance(parsed_input, dict) and parsed_input
+                        else ""
+                    )
                     yield StreamChunk(
                         tool_call_deltas=[
                             {
                                 "index": tc_idx,
-                                "id": "",
-                                "name": "",
-                                "arguments": partial,
+                                "id": getattr(block, "id", "") or "",
+                                "name": getattr(block, "name", "") or "",
+                                "arguments": initial_args,
                             }
                         ]
                     )
 
-        elif etype == "message_delta":
-            raw_u = getattr(event, "usage", None)
-            usage = extract_anthropic_usage(raw_u, base=start_usage_raw)
-            delta = getattr(event, "delta", None)
-            stop_reason = getattr(delta, "stop_reason", None)
-            finish_reason = "tool_calls" if stop_reason == "tool_use" else None
-            if usage is not None or finish_reason is not None:
-                yield StreamChunk(usage=usage, finish_reason=finish_reason)
+            elif etype == "content_block_delta":
+                delta = getattr(event, "delta", None)
+                dtype = getattr(delta, "type", None)
+                if dtype == "text_delta":
+                    text = getattr(delta, "text", "") or ""
+                    if text:
+                        yield StreamChunk(text=text)
+                elif dtype == "input_json_delta":
+                    block_index = getattr(event, "index", 0) or 0
+                    tc_idx = tool_idx_by_block.get(block_index, 0)
+                    partial = getattr(delta, "partial_json", "") or ""
+                    if partial:
+                        yield StreamChunk(
+                            tool_call_deltas=[
+                                {
+                                    "index": tc_idx,
+                                    "id": "",
+                                    "name": "",
+                                    "arguments": partial,
+                                }
+                            ]
+                        )
+
+            elif etype == "message_delta":
+                raw_u = getattr(event, "usage", None)
+                usage = extract_anthropic_usage(raw_u, base=start_usage_raw)
+                delta = getattr(event, "delta", None)
+                stop_reason = getattr(delta, "stop_reason", None)
+                finish_reason = "tool_calls" if stop_reason == "tool_use" else None
+                if usage is not None or finish_reason is not None:
+                    yield StreamChunk(usage=usage, finish_reason=finish_reason)
+    finally:
+        close = getattr(event_stream, "close", None)
+        if callable(close):
+            close()

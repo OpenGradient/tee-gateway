@@ -468,28 +468,34 @@ def stream(
     contents, config = build_google_request(messages, opts)
     next_tool_idx = 0
 
-    for chunk in client.models.generate_content_stream(
+    stream_iter = client.models.generate_content_stream(
         model=opts.cfg.api_name,
         contents=contents,
         config=config,
-    ):
-        text, images, tool_calls = _extract_parts(chunk)
-        tc_deltas = []
-        for tc in tool_calls:
-            tc_deltas.append(
-                {
-                    "index": next_tool_idx,
-                    "id": tc["id"],
-                    "name": tc["function"]["name"],
-                    "arguments": tc["function"]["arguments"],
-                }
-            )
-            next_tool_idx += 1
-        usage = extract_google_usage(getattr(chunk, "usage_metadata", None))
-        if text or images or tc_deltas or usage is not None:
-            yield StreamChunk(
-                text=text,
-                images=images,
-                tool_call_deltas=tc_deltas,
-                usage=usage,
-            )
+    )
+    try:
+        for chunk in stream_iter:
+            text, images, tool_calls = _extract_parts(chunk)
+            tc_deltas = []
+            for tc in tool_calls:
+                tc_deltas.append(
+                    {
+                        "index": next_tool_idx,
+                        "id": tc["id"],
+                        "name": tc["function"]["name"],
+                        "arguments": tc["function"]["arguments"],
+                    }
+                )
+                next_tool_idx += 1
+            usage = extract_google_usage(getattr(chunk, "usage_metadata", None))
+            if text or images or tc_deltas or usage is not None:
+                yield StreamChunk(
+                    text=text,
+                    images=images,
+                    tool_call_deltas=tc_deltas,
+                    usage=usage,
+                )
+    finally:
+        close = getattr(stream_iter, "close", None)
+        if callable(close):
+            close()

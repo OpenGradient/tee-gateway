@@ -195,6 +195,203 @@ class TestXaiInvokeStreams(unittest.TestCase):
         assert result.usage is not None
         self.assertEqual(result.usage["completion_tokens"], 30)
 
+    def test_xai_http_client_uses_http1(self):
+        from unittest.mock import patch
+
+        from tee_gateway import llm_backend
+        from tee_gateway.config import ProviderConfig
+
+        seen: dict[str, dict[str, Any]] = {}
+        real_client = httpx.Client
+
+        def capture_client(*args: Any, **kwargs: Any) -> httpx.Client:
+            base_url = str(kwargs.get("base_url") or "")
+            seen[base_url] = dict(kwargs)
+            return real_client(*args, **kwargs)
+
+        prev_config = llm_backend.get_provider_config()
+        try:
+            with patch.object(llm_backend.httpx, "Client", side_effect=capture_client):
+                llm_backend.set_provider_config(ProviderConfig(xai_api_key="test-key"))
+            self.assertIn(llm_backend.XAI_BASE_URL, seen)
+            self.assertIs(seen[llm_backend.XAI_BASE_URL].get("http2"), False)
+        finally:
+            if prev_config is not None:
+                llm_backend.set_provider_config(prev_config)
+
+    def test_openai_compat_stream_closes_underlying_stream_on_early_exit(self):
+        from unittest.mock import MagicMock, patch
+
+        class _ClosableStream:
+            def __init__(self) -> None:
+                self.closed = False
+
+            def __iter__(self):
+                yield MagicMock(
+                    choices=[
+                        MagicMock(
+                            finish_reason=None,
+                            delta=MagicMock(content="first", tool_calls=None),
+                        )
+                    ],
+                    usage=None,
+                )
+                yield MagicMock(
+                    choices=[
+                        MagicMock(
+                            finish_reason="stop",
+                            delta=MagicMock(content="second", tool_calls=None),
+                        )
+                    ],
+                    usage=None,
+                )
+
+            def close(self) -> None:
+                self.closed = True
+
+        fake_stream = _ClosableStream()
+        fake_client = MagicMock()
+        fake_client.chat.completions.create.return_value = fake_stream
+
+        messages = [{"role": "user", "content": "hi"}]
+        opts = build_request_options(
+            model="grok-4.3",
+            temperature=0.0,
+            max_tokens=64,
+            messages=messages,
+        )
+        with (
+            httpx.Client() as http_client,
+            patch.object(openai_compat, "_make_client", return_value=fake_client),
+        ):
+            gen = openai_compat.stream(
+                messages,
+                opts,
+                api_key="test-key",
+                base_url="https://api.x.ai/v1",
+                http_client=http_client,
+            )
+            first_chunk = next(gen)
+            self.assertEqual(first_chunk.text, "first")
+            self.assertFalse(fake_stream.closed)
+            gen.close()
+            self.assertTrue(fake_stream.closed)
+
+    def test_collect_stream_closes_iterator_on_error(self):
+        closed = False
+
+        def failing_stream():
+            nonlocal closed
+            try:
+                yield openai_compat.StreamChunk(text="partial")
+                raise RuntimeError("mid-stream disconnect")
+            finally:
+                closed = True
+
+        with self.assertRaisesRegex(RuntimeError, "mid-stream disconnect"):
+            openai_compat._collect_stream(failing_stream())
+        self.assertTrue(closed)
+
+    def test_anthropic_stream_closes_underlying_stream_on_early_exit(self):
+        from unittest.mock import MagicMock, patch
+
+        from tee_gateway.providers import anthropic_provider
+
+        class _ClosableEvents:
+            def __init__(self) -> None:
+                self.closed = False
+
+            def __iter__(self):
+                yield MagicMock(
+                    type="content_block_delta",
+                    delta=MagicMock(type="text_delta", text="hello"),
+                )
+                yield MagicMock(
+                    type="content_block_delta",
+                    delta=MagicMock(type="text_delta", text=" world"),
+                )
+
+            def close(self) -> None:
+                self.closed = True
+
+        fake_events = _ClosableEvents()
+        fake_client = MagicMock()
+        fake_client.messages.create.return_value = fake_events
+
+        messages = [{"role": "user", "content": "hi"}]
+        opts = build_request_options(
+            model="claude-haiku-4-5",
+            temperature=0.0,
+            max_tokens=64,
+            messages=messages,
+        )
+        with (
+            httpx.Client() as http_client,
+            patch.object(anthropic_provider, "_make_client", return_value=fake_client),
+        ):
+            gen = anthropic_provider.stream(
+                messages,
+                opts,
+                api_key="test-key",
+                http_client=http_client,
+            )
+            first_chunk = next(gen)
+            self.assertEqual(first_chunk.text, "hello")
+            self.assertFalse(fake_events.closed)
+            gen.close()
+            self.assertTrue(fake_events.closed)
+
+    def test_google_stream_closes_underlying_stream_on_early_exit(self):
+        from unittest.mock import MagicMock, patch
+
+        from tee_gateway.providers import google_provider
+
+        class _ClosableResponses:
+            def __init__(self) -> None:
+                self.closed = False
+
+            def __iter__(self):
+                part1 = MagicMock(
+                    text="hi", thought=False, function_call=None, inline_data=None
+                )
+                part2 = MagicMock(
+                    text=" there", thought=False, function_call=None, inline_data=None
+                )
+                yield MagicMock(
+                    candidates=[MagicMock(content=MagicMock(parts=[part1]))],
+                    usage_metadata=None,
+                )
+                yield MagicMock(
+                    candidates=[MagicMock(content=MagicMock(parts=[part2]))],
+                    usage_metadata=None,
+                )
+
+            def close(self) -> None:
+                self.closed = True
+
+        fake_responses = _ClosableResponses()
+        fake_client = MagicMock()
+        fake_client.models.generate_content_stream.return_value = fake_responses
+
+        messages = [{"role": "user", "content": "hi"}]
+        opts = build_request_options(
+            model="gemini-3.5-flash-lite",
+            temperature=0.0,
+            max_tokens=64,
+            messages=messages,
+        )
+        with patch.object(google_provider, "_make_client", return_value=fake_client):
+            gen = google_provider.stream(
+                messages,
+                opts,
+                api_key="test-key",
+            )
+            first_chunk = next(gen)
+            self.assertEqual(first_chunk.text, "hi")
+            self.assertFalse(fake_responses.closed)
+            gen.close()
+            self.assertTrue(fake_responses.closed)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1399,6 +1399,96 @@ class TestTemperatureOmission(unittest.TestCase):
         _, config = build_google_request(msgs, opts)
         self.assertIsNone(config.temperature)
 
+    def test_gemini_3_plus_tool_replay_injects_skip_thought_signature_and_groups_tools(
+        self,
+    ):
+        """Gemini 3+ requires a thought_signature on the first functionCall of
+        each replayed model turn (and groups parallel tool responses into one
+        user Content turn). Gemini 2.5 does not receive the sentinel."""
+        msgs = [
+            {"role": "user", "content": "check two cities"},
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "c1",
+                        "type": "function",
+                        "function": {
+                            "name": "get_temp",
+                            "arguments": '{"city": "Tokyo"}',
+                        },
+                    },
+                    {
+                        "id": "c2",
+                        "type": "function",
+                        "function": {
+                            "name": "get_temp",
+                            "arguments": '{"city": "Paris"}',
+                        },
+                    },
+                ],
+            },
+            {"role": "tool", "tool_call_id": "c1", "content": '{"temp": 42}'},
+            {"role": "tool", "tool_call_id": "c2", "content": '{"temp": 18}'},
+        ]
+
+        # Gemini 3.5: first functionCall gets sentinel, sibling stays None,
+        # and the two tool messages merge into one user Content turn.
+        g3_opts = self._opts("gemini-3.5-flash-lite", messages=msgs)
+        g3_contents, _ = build_google_request(msgs, g3_opts)
+        self.assertEqual(len(g3_contents), 3)
+        model_parts = g3_contents[1].parts
+        assert model_parts is not None
+        self.assertEqual(
+            model_parts[0].thought_signature, b"skip_thought_signature_validator"
+        )
+        self.assertIsNone(model_parts[1].thought_signature)
+        tool_parts = g3_contents[2].parts
+        assert tool_parts is not None
+        self.assertEqual(len(tool_parts), 2)
+        self.assertEqual(tool_parts[0].function_response.name, "get_temp")
+        self.assertEqual(tool_parts[1].function_response.name, "get_temp")
+
+        # Gemini 2.5: no skip_thought_signature_validator sentinel injected.
+        g25_opts = self._opts("gemini-2.5-flash", messages=msgs)
+        g25_contents, _ = build_google_request(msgs, g25_opts)
+        g25_model_parts = g25_contents[1].parts
+        assert g25_model_parts is not None
+        self.assertIsNone(g25_model_parts[0].thought_signature)
+
+        # Caller-supplied real thought_signature is preserved verbatim.
+        real_sig = b"opaque-gemini-sig-bytes"
+        signed_msgs = [
+            msgs[0],
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "c1",
+                        "type": "function",
+                        "extra_content": {
+                            "google": {
+                                "thought_signature": base64.b64encode(real_sig).decode(
+                                    "ascii"
+                                )
+                            }
+                        },
+                        "function": {
+                            "name": "get_temp",
+                            "arguments": '{"city": "Tokyo"}',
+                        },
+                    }
+                ],
+            },
+            msgs[2],
+        ]
+        signed_contents, _ = build_google_request(signed_msgs, g3_opts)
+        signed_parts = signed_contents[1].parts
+        assert signed_parts is not None
+        self.assertEqual(signed_parts[0].thought_signature, real_sig)
+
     def test_gemini_image_model_omits_temperature(self):
         msgs = [{"role": "user", "content": "draw a cat"}]
         opts = self._opts("gemini-nano-banana-3", messages=msgs)

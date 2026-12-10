@@ -1811,5 +1811,59 @@ class TestPromptCacheBilling(unittest.TestCase):
                     self.assertGreater(cfg.long_context_multiplier, Decimal(1))
 
 
+class TestProviderReportedCost(unittest.TestCase):
+    """Exact USD cost reported by OpenRouter (usage.cost) and xAI
+    (usage.cost_in_usd_ticks) takes precedence over registry token math."""
+
+    def test_openrouter_provider_cost_used_verbatim(self):
+        usage = {
+            "prompt_tokens": 1_000,
+            "completion_tokens": 500,
+            "provider_cost_usd": Decimal("0.004321"),
+        }
+        self.assertEqual(
+            _calc_cached_usd("deepseek-v4-pro", usage), Decimal("0.004321")
+        )
+
+    def test_xai_provider_cost_used_verbatim(self):
+        usage = {
+            "prompt_tokens": 250_000,
+            "completion_tokens": 1_000,
+            "cache_read_tokens": 200_000,
+            "provider_cost_usd": Decimal("0.1875"),
+        }
+        self.assertEqual(_calc_cached_usd("grok-4.7", usage), Decimal("0.1875"))
+
+    def test_invalid_or_non_positive_provider_cost_falls_back_to_registry(self):
+        base_usage = {"prompt_tokens": 1_000, "completion_tokens": 1_000}
+        registry_usd = _calc_cached_usd("grok-4.7", base_usage)
+        for bad in (
+            Decimal("0"),
+            Decimal("-0.01"),
+            Decimal("NaN"),
+            Decimal("Infinity"),
+            "not-a-number",
+            None,
+        ):
+            with self.subTest(provider_cost_usd=bad):
+                usage = dict(base_usage, provider_cost_usd=bad)
+                self.assertEqual(_calc_cached_usd("grok-4.7", usage), registry_usd)
+
+    def test_flat_per_image_billing_ignores_provider_cost_usd(self):
+        fake_feed = SimpleNamespace(get_price=lambda: _OPG_PRICE_USD)
+        with patch("tee_gateway.price_feed.get_price_feed", return_value=fake_feed):
+            result = compute_session_cost(
+                "grok-2-image",
+                {
+                    "prompt_tokens": 0,
+                    "completion_tokens": 0,
+                    "provider_cost_usd": Decimal("999"),
+                },
+                image_count=2,
+            )
+        assert result is not None
+        self.assertEqual(result.cost_usd, Decimal("0.04"))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -127,31 +127,31 @@ class TestAspectRatioRequests(unittest.TestCase):
         self.assertIn("supported: 1.5K, 2K", result["message"])
 
     @patch("tee_gateway.controllers.chat_controller.get_tee_keys")
-    @patch("tee_gateway.controllers.chat_controller.get_chat_model_cached")
+    @patch("tee_gateway.controllers.chat_controller.invoke_chat")
     @patch("tee_gateway.controllers.chat_controller.connexion")
-    def test_ratio_is_bound_as_gemini_image_config(
-        self, mock_connexion, mock_get_model, mock_get_tee_keys
+    def test_ratio_is_passed_as_gemini_image_config(
+        self, mock_connexion, mock_invoke_chat, mock_get_tee_keys
     ):
         mock_connexion.request.is_json = True
         mock_connexion.request.get_json.return_value = self._request(
             aspect_ratio="16:9"
         )
-        model = _mock_image_model()
-        mock_get_model.return_value = model
+        mock_invoke_chat.return_value = _mock_image_result()
         mock_get_tee_keys.return_value = _mock_tee_keys()
 
         create_chat_completion(None)
 
-        model.bind.assert_called_once_with(image_config={"aspect_ratio": "16:9"})
+        self.assertEqual(
+            mock_invoke_chat.call_args.kwargs["image_config"],
+            {"aspect_ratio": "16:9"},
+        )
 
     @patch("tee_gateway.controllers.chat_controller.get_tee_keys")
-    @patch("tee_gateway.controllers.chat_controller.get_chat_model_cached")
+    @patch("tee_gateway.controllers.chat_controller.invoke_chat")
     @patch("tee_gateway.controllers.chat_controller.connexion")
     def test_ratio_survives_bound_tools(
-        self, mock_connexion, mock_get_model, mock_get_tee_keys
+        self, mock_connexion, mock_invoke_chat, mock_get_tee_keys
     ):
-        # bind_tools() re-binds the base model, so a kwarg bound before it is
-        # dropped: the image_config has to be bound onto the tools-bound model.
         mock_connexion.request.is_json = True
         mock_connexion.request.get_json.return_value = self._request(
             aspect_ratio="16:9",
@@ -162,34 +162,33 @@ class TestAspectRatioRequests(unittest.TestCase):
                 }
             ],
         )
-        model = _mock_image_model()
-        tools_bound = _mock_image_model()
-        model.bind_tools.return_value = tools_bound
-        mock_get_model.return_value = model
+        mock_invoke_chat.return_value = _mock_image_result()
         mock_get_tee_keys.return_value = _mock_tee_keys()
 
         create_chat_completion(None)
 
-        model.bind.assert_not_called()
-        tools_bound.bind.assert_called_once_with(image_config={"aspect_ratio": "16:9"})
+        self.assertEqual(
+            mock_invoke_chat.call_args.kwargs["image_config"],
+            {"aspect_ratio": "16:9"},
+        )
+        self.assertIsNotNone(mock_invoke_chat.call_args.kwargs["tools"])
 
     @patch("tee_gateway.controllers.chat_controller.get_tee_keys")
-    @patch("tee_gateway.controllers.chat_controller.get_chat_model_cached")
+    @patch("tee_gateway.controllers.chat_controller.invoke_chat")
     @patch("tee_gateway.controllers.chat_controller.connexion")
     def test_auto_binds_nothing(
-        self, mock_connexion, mock_get_model, mock_get_tee_keys
+        self, mock_connexion, mock_invoke_chat, mock_get_tee_keys
     ):
         mock_connexion.request.is_json = True
         mock_connexion.request.get_json.return_value = self._request(
             aspect_ratio="auto"
         )
-        model = _mock_image_model()
-        mock_get_model.return_value = model
+        mock_invoke_chat.return_value = _mock_image_result()
         mock_get_tee_keys.return_value = _mock_tee_keys()
 
         result = create_chat_completion(None)
 
-        model.bind.assert_not_called()
+        self.assertIsNone(mock_invoke_chat.call_args.kwargs["image_config"])
         self.assertIn("choices", result)
 
 
@@ -232,21 +231,21 @@ class TestReasoningEffortRequests(unittest.TestCase):
         self.assertIn("supported: none, low, medium, high", result["message"])
 
     @patch("tee_gateway.controllers.chat_controller.get_tee_keys")
-    @patch("tee_gateway.controllers.chat_controller.get_chat_model_cached")
+    @patch("tee_gateway.controllers.chat_controller.invoke_chat")
     @patch("tee_gateway.controllers.chat_controller.connexion")
-    def test_effort_reaches_the_model_factory(
-        self, mock_connexion, mock_get_model, mock_get_tee_keys
+    def test_effort_reaches_the_backend(
+        self, mock_connexion, mock_invoke_chat, mock_get_tee_keys
     ):
         mock_connexion.request.is_json = True
         mock_connexion.request.get_json.return_value = self._request(
             reasoning_effort="none"
         )
-        mock_get_model.return_value = _mock_image_model()
+        mock_invoke_chat.return_value = _mock_image_result()
         mock_get_tee_keys.return_value = _mock_tee_keys()
 
         create_chat_completion(None)
 
-        self.assertEqual("none", mock_get_model.call_args.kwargs["reasoning_effort"])
+        self.assertEqual("none", mock_invoke_chat.call_args.kwargs["reasoning_effort"])
 
     def test_signed_hash_covers_effort_only_when_sent(self):
         from tee_gateway.controllers.chat_controller import (
@@ -262,23 +261,16 @@ class TestReasoningEffortRequests(unittest.TestCase):
         self.assertEqual("low", sent["reasoning_effort"])
 
 
-def _mock_image_model() -> Mock:
-    """A LangChain chat model stand-in that returns one inline image."""
-    response = Mock()
-    response.content = [
-        {"type": "image_url", "image_url": {"url": "data:image/png;base64,QUJD"}}
-    ]
-    response.tool_calls = []
-    response.usage_metadata = {
-        "input_tokens": 5,
-        "output_tokens": 3,
-        "total_tokens": 8,
-    }
-    model = Mock()
-    model.invoke.return_value = response
-    model.bind.return_value = model
-    model.bind_tools.return_value = model
-    return model
+def _mock_image_result():
+    """A ChatResult stand-in that returns one inline image."""
+    from tee_gateway.providers.types import ChatResult
+
+    return ChatResult(
+        content="",
+        images=["data:image/png;base64,QUJD"],
+        tool_calls=[],
+        usage={"prompt_tokens": 5, "completion_tokens": 3, "total_tokens": 8},
+    )
 
 
 def _mock_tee_keys() -> Mock:

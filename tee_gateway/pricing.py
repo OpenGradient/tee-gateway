@@ -9,7 +9,7 @@ extractor.  This module is the single source of truth for that math.
 """
 
 import logging
-from decimal import Decimal, ROUND_CEILING
+from decimal import Decimal, InvalidOperation, ROUND_CEILING
 
 from pydantic import BaseModel, ConfigDict, field_serializer
 
@@ -59,8 +59,8 @@ def _input_cost_usd(
     """USD for a request's input tokens, split by how the provider served them.
 
     ``prompt_tokens`` counts every input token, cached or not (every provider
-    package reports it that way; langchain-anthropic adds Anthropic's cache
-    counts back in). ``cache_read_tokens`` of them were served from the
+    adapter reports it that way; ``anthropic_provider`` adds Anthropic's cache
+    counts back into ``prompt_tokens``). ``cache_read_tokens`` of them were served from the
     provider's prompt cache and ``cache_write_tokens`` were written to it;
     each is billed at the model's rate for that, or at the input rate when it
     has none.
@@ -133,42 +133,71 @@ def compute_session_cost(
         out_tok = max(0, int(usage["completion_tokens"]))
         input_usd, read_tok, write_tok = _input_cost_usd(cfg, in_tok, usage)
 
-        if cfg.image_output and cfg.image_output_price_usd is not None:
-            # Dual-rate output for Gemini image models: image-modality tokens are
-            # billed at image_output_price_usd, text + thinking at output_price_usd.
-            # langchain folds image+text+thinking into output_tokens and only
-            # breaks out thinking (reasoning), so bill reasoning at the text rate
-            # and the remainder (image, plus any small text caption) at the image
-            # rate. Conservative: never undercharges the image and is far below
-            # billing all output at the image rate (the previous behavior).
-            reasoning_tok = max(0, int(usage.get("reasoning_tokens", 0) or 0))
-            reasoning_tok = min(reasoning_tok, out_tok)
-            image_tok = out_tok - reasoning_tok
-            token_usd = (
-                input_usd
-                + (Decimal(image_tok) * cfg.image_output_price_usd)
-                + (Decimal(reasoning_tok) * cfg.output_price_usd)
-            )
-        else:
-            token_usd = input_usd + (Decimal(out_tok) * cfg.output_price_usd)
-
-        # Prompt-length pricing tier (e.g. xAI >= 200k at 2x, Claude Haiku 5.5
-        # > 100k at 5x). Providers count total prompt tokens including cache
-        # reads/writes toward the threshold and scale all token rates uniformly.
+        # Use exact provider-reported USD cost (OpenRouter usage.cost, xAI
+        # usage.cost_in_usd_ticks) when available and positive, falling back
+        # to the local registry math otherwise. Image-generation endpoints
+        # stay on their flat per-image + reference pricing below.
+        images = max(0, int(image_count))
+        provider_cost = usage.get("provider_cost_usd")
+        resolved_provider_cost: Decimal | None = None
         if (
-            cfg.long_context_threshold is not None
-            and cfg.long_context_multiplier is not None
-            and in_tok >= cfg.long_context_threshold
+            provider_cost is not None
+            and not isinstance(provider_cost, bool)
+            and images == 0
         ):
-            token_usd *= cfg.long_context_multiplier
+            try:
+                candidate = (
+                    provider_cost
+                    if isinstance(provider_cost, Decimal)
+                    else Decimal(str(provider_cost))
+                )
+            except (InvalidOperation, ValueError, TypeError):
+                logger.warning(
+                    "Ignoring malformed provider_cost_usd=%r for %s; falling back to registry",
+                    provider_cost,
+                    model,
+                )
+            else:
+                if candidate.is_finite() and candidate > 0:
+                    resolved_provider_cost = candidate
 
-        raw_usd = token_usd
+        if resolved_provider_cost is not None:
+            raw_usd = resolved_provider_cost
+            cost_source = "provider"
+        else:
+            if cfg.image_output and cfg.image_output_price_usd is not None:
+                # Dual-rate output for Gemini image models: image-modality tokens
+                # are billed at image_output_price_usd, text + thinking at
+                # output_price_usd. The Google adapter reports completion_tokens =
+                # candidates + thoughts and breaks out reasoning_tokens = thoughts.
+                reasoning_tok = max(0, int(usage.get("reasoning_tokens", 0) or 0))
+                reasoning_tok = min(reasoning_tok, out_tok)
+                image_tok = out_tok - reasoning_tok
+                token_usd = (
+                    input_usd
+                    + (Decimal(image_tok) * cfg.image_output_price_usd)
+                    + (Decimal(reasoning_tok) * cfg.output_price_usd)
+                )
+            else:
+                token_usd = input_usd + (Decimal(out_tok) * cfg.output_price_usd)
+
+            # Prompt-length pricing tier (e.g. xAI >= 200k at 2x, Claude Haiku 5.5
+            # > 100k at 5x). Providers count total prompt tokens including cache
+            # reads/writes toward the threshold and scale all token rates uniformly.
+            if (
+                cfg.long_context_threshold is not None
+                and cfg.long_context_multiplier is not None
+                and in_tok >= cfg.long_context_threshold
+            ):
+                token_usd *= cfg.long_context_multiplier
+
+            raw_usd = token_usd
+            cost_source = "registry"
 
         # Image-generation models (xAI Grok, ByteDance Seedream) are billed a flat
         # price per generated image rather than per token; token prices are 0.
         # A model with resolution tiers is billed at the tier the request ran
         # at (``resolution`` was validated before generation, so it resolves).
-        images = max(0, int(image_count))
         tier = cfg.image_tier(resolution)
         per_image = (
             tier.per_image_price_usd if tier is not None else cfg.per_image_price_usd
@@ -211,11 +240,12 @@ def compute_session_cost(
         settled_usd = (Decimal(cost_smallest_units) / scale) * token_price_usd
 
         logger.info(
-            "DYNAMIC_SESSION_COST model=%s input_tokens=%d output_tokens=%d "
-            "cache_read_tokens=%d cache_write_tokens=%d "
+            "DYNAMIC_SESSION_COST model=%s cost_source=%s input_tokens=%d "
+            "output_tokens=%d cache_read_tokens=%d cache_write_tokens=%d "
             "images=%d image_usd=%s raw_usd=%s settled_usd=%s "
             "token_price_usd=%s decimals=%d cost=%d",
             model,
+            cost_source,
             in_tok,
             out_tok,
             read_tok,

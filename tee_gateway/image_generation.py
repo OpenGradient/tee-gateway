@@ -728,11 +728,11 @@ def generate_images(
     return images, len(images)
 
 
-def _extract_image_inputs(langchain_messages: list) -> tuple[str, list[str]]:
+def _extract_image_inputs(messages: list) -> tuple[str, list[str]]:
     """Pull the text prompt and any reference images out of the user turns.
 
     Image-generation models take a single text prompt rather than a chat
-    transcript, so we join the text of all human messages (system/assistant/tool
+    transcript, so we join the text of all user messages (system/assistant/tool
     turns are ignored). A user turn doing an image-to-image edit carries the prior
     image as an ``image_url``/``image`` content part alongside its text; we collect
     those reference images so they can be forwarded to the provider — without them
@@ -747,14 +747,15 @@ def _extract_image_inputs(langchain_messages: list) -> tuple[str, list[str]]:
 
     Returns ``(prompt, reference_images)``.
     """
-    from langchain_core.messages import HumanMessage
-
     text_parts: list[str] = []
     reference_images: list[str] = []
-    for m in langchain_messages:
-        if not isinstance(m, HumanMessage):
+    for m in messages:
+        role = m.get("role") if isinstance(m, dict) else getattr(m, "role", None)
+        if role != "user":
             continue
-        content = m.content
+        content = (
+            m.get("content") if isinstance(m, dict) else getattr(m, "content", None)
+        )
         # References reset per user turn so the latest turn is authoritative.
         turn_images: list[str] = []
         if isinstance(content, str):
@@ -783,7 +784,7 @@ def _extract_image_inputs(langchain_messages: list) -> tuple[str, list[str]]:
                     if isinstance(url, str) and url:
                         turn_images.append(url)
                 elif ptype == "image":
-                    # Standard LangChain image block: inline base64 + mime, or url.
+                    # Normalized image block: inline base64 + mime, or url.
                     b64 = part.get("base64")
                     url = part.get("url")
                     if isinstance(b64, str) and b64:
@@ -810,8 +811,8 @@ def _run_image_generation(
     Billing is flat per generated image. Returns the pieces the streaming and
     non-streaming responders assemble into their respective envelopes.
     """
-    langchain_messages = llm_backend.convert_messages(chat_request.messages)
-    prompt, reference_images = _extract_image_inputs(langchain_messages)
+    normalized_messages = llm_backend.convert_messages(chat_request.messages)
+    prompt, reference_images = _extract_image_inputs(normalized_messages)
     images, image_count = generate_images(
         chat_request.model,
         prompt,

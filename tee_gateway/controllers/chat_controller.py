@@ -21,22 +21,17 @@ from tee_gateway.models import (
     ChatCompletionRequestFunctionMessage,
 )
 
-from langchain_core.messages import AIMessage, SystemMessage
-
 from tee_gateway.tee_manager import get_tee_keys, compute_tee_msg_hash
 from tee_gateway.llm_backend import (
-    CUMULATIVE_USAGE_PROVIDERS,
-    get_provider_from_model,
-    get_chat_model_cached,
-    convert_messages,
-    extract_usage,
-    openai_usage,
-    non_streaming_invoke_kwargs,
-    prompt_cache_kwargs,
-    validate_attachments,
-    validate_reasoning_effort,
     AttachmentValidationError,
     canonical_user_content,
+    convert_messages,
+    get_provider_from_model,
+    invoke_chat,
+    openai_usage,
+    stream_chat,
+    validate_attachments,
+    validate_reasoning_effort,
 )
 from tee_gateway.image_generation import (
     aspect_ratio_params,
@@ -55,41 +50,6 @@ from tee_gateway.moderation import (
 from tee_gateway.pricing import compute_session_cost
 
 logger = logging.getLogger(__name__)
-
-
-def _split_text_and_images(content: Any) -> tuple[str, list[str]]:
-    """Split a LangChain message content into plain text and image data URIs.
-
-    Image-generation models (e.g. Gemini "nano banana") return generated images
-    as content blocks alongside any text. We collapse the text parts into a
-    single string and collect each image as a ``data:`` URI. The image data is
-    intentionally NOT folded into the text used for the TEE output hash — the
-    OHTTP channel already guarantees confidentiality and integrity end-to-end,
-    so images ride inside the signed envelope without being signed themselves.
-    """
-    if not isinstance(content, list):
-        return (content or "", [])
-
-    text_parts: list[str] = []
-    images: list[str] = []
-    for item in content:
-        if not isinstance(item, dict):
-            text_parts.append(str(item))
-            continue
-        item_type = item.get("type")
-        if item_type == "image_url":
-            url = (item.get("image_url") or {}).get("url")
-            if url:
-                images.append(url)
-        elif item_type in {"image", "media"}:
-            # Standardized content block: raw base64 data + mime type.
-            data = item.get("data")
-            if data:
-                mime = item.get("mime_type") or "image/png"
-                images.append(f"data:{mime};base64,{data}")
-        else:
-            text_parts.append(item.get("text", "") or "")
-    return ("".join(text_parts), images)
 
 
 def create_chat_completion(body):
@@ -130,10 +90,6 @@ def create_chat_completion(body):
 
     # Score the newest user turn of image requests before any provider work
     # (text chat is not moderated — see moderation.should_moderate_model).
-    # Fail-open: an unavailable moderation endpoint yields an unchecked
-    # outcome, never a refusal. Only BLOCKED_CATEGORIES verdicts stop the
-    # request here; other flags ride along on the response for the
-    # relay/client to act on.
     moderation = (
         moderate_messages(chat_request.messages)
         if should_moderate_model(chat_request.model)
@@ -161,14 +117,16 @@ def create_chat_completion(body):
         return _create_non_streaming_response(chat_request, moderation)
 
 
-def _build_tools_list(chat_request: CreateChatCompletionRequest) -> list:
-    """Normalize the caller's function tools into bind_tools() form.
+def _build_tools_list(
+    chat_request: CreateChatCompletionRequest,
+) -> list[dict[str, Any]]:
+    """Normalize the caller's function tools into OpenAI tool dicts.
 
     Web search is deliberately NOT handled here: the ``web_search`` request flag
     is a deprecated no-op (search moved to the dedicated ``/v1/web_search``
     endpoint, driven by the client's own tool loop).
     """
-    tools_list: list = []
+    tools_list: list[dict[str, Any]] = []
     if chat_request.tools:
         for tool in chat_request.tools:
             if isinstance(tool, dict):
@@ -187,8 +145,7 @@ def _needs_responses_api_for_tools(provider: str, cfg, tools_list: list) -> bool
 
     The gpt-5.6 family (``responses_api_for_tools=True``) rejects function tools
     combined with its default ``reasoning_effort`` on the Chat Completions
-    endpoint; the Responses API supports both together. Only relevant when
-    function tools are actually bound and the provider is OpenAI.
+    endpoint; the Responses API supports both together.
     """
     return (
         provider == "openai"
@@ -206,69 +163,10 @@ def _normalize_response_format(rf) -> dict:
     return vars(rf)
 
 
-def _invoke_anthropic_structured(
-    model, rf: dict, langchain_messages: list
-) -> AIMessage:
-    """
-    Use LangChain's with_structured_output() for Anthropic structured output.
-
-    Anthropic does not support response_format via bind(). For json_schema, we use
-    with_structured_output(schema, method="json_schema") which calls Anthropic's
-    native structured output API. The parsed dict result is re-wrapped as an AIMessage
-    so all downstream signing/response-building code stays unchanged.
-
-    json_object (no schema) has no Anthropic native equivalent — callers should use
-    json_schema with an explicit schema instead.
-    """
-    rf_type = rf.get("type", "text")
-    if rf_type != "json_schema":
-        raise ValueError(
-            f"response_format type '{rf_type}' is not natively supported by Anthropic. "
-            "Use json_schema with an explicit schema instead."
-        )
-
-    schema_obj = rf.get("json_schema", {})
-    schema_def = schema_obj.get("schema", {})
-    name = schema_obj.get("name", "output")
-    strict = schema_obj.get("strict", False)
-
-    # LangChain-Anthropic derives the tool function name from the schema's "title" key.
-    # The OpenAI-compatible json_schema wrapper puts this as "name" one level up, so
-    # we inject it into the schema dict if it isn't already there.
-    if "title" not in schema_def:
-        schema_def = {**schema_def, "title": name}
-
-    structured = model.with_structured_output(
-        schema_def, method="json_schema", strict=strict, include_raw=True
-    )
-    result = structured.invoke(langchain_messages)
-
-    # include_raw=True returns {"raw": AIMessage, "parsed": dict, "parsing_error": ...}
-    if isinstance(result, dict) and result.get("parsing_error"):
-        raise ValueError(f"Structured output parsing failed: {result['parsing_error']}")
-    raw_msg = result.get("raw") if isinstance(result, dict) else None
-    parsed = result.get("parsed") if isinstance(result, dict) else result
-    content_str = json.dumps(parsed) if isinstance(parsed, dict) else str(parsed)
-
-    # Preserve usage_metadata from the raw Anthropic response so the x402
-    # cost calculator can extract token counts from the final response body.
-    msg = AIMessage(content=content_str)
-    if (
-        raw_msg is not None
-        and hasattr(raw_msg, "usage_metadata")
-        and raw_msg.usage_metadata
-    ):
-        msg.usage_metadata = raw_msg.usage_metadata
-    return msg
-
-
-def _messages_contain_json_word(messages: list) -> bool:
-    """Return True if any message content contains the word 'json' (case-insensitive).
-
-    Handles both plain-string content and list-of-parts content (multimodal messages).
-    """
+def _messages_contain_json_word(messages: list[dict[str, Any]]) -> bool:
+    """Return True if any message content contains the word 'json' (case-insensitive)."""
     for m in messages:
-        content = getattr(m, "content", "")
+        content = m.get("content", "")
         if isinstance(content, str):
             if "json" in content.lower():
                 return True
@@ -280,124 +178,99 @@ def _messages_contain_json_word(messages: list) -> bool:
     return False
 
 
+def _prepare_chat_call(
+    chat_request: CreateChatCompletionRequest,
+) -> tuple[
+    str,
+    Any,
+    list[dict[str, Any]],
+    list[dict[str, Any]],
+    dict[str, Any] | None,
+    dict[str, Any] | None,
+]:
+    """Resolve provider, config, normalized messages, tools, image_config, response_format."""
+    provider = get_provider_from_model(chat_request.model)
+    cfg = get_model_config(chat_request.model)
+    tools_list = _build_tools_list(chat_request)
+
+    image_config: dict[str, Any] | None = None
+    if cfg.image_output:
+        image_config = aspect_ratio_params(cfg, chat_request.aspect_ratio) or None
+
+    rf_dict: dict[str, Any] | None = None
+    if chat_request.response_format:
+        rf = _normalize_response_format(chat_request.response_format)
+        if rf.get("type", "text") != "text":
+            rf_dict = rf
+
+    messages = convert_messages(chat_request.messages)
+
+    # OpenAI (and compatible providers) require the word "json" to appear
+    # somewhere in the messages when response_format.type == "json_object".
+    if rf_dict and provider != "anthropic" and rf_dict.get("type") == "json_object":
+        if not _messages_contain_json_word(messages):
+            messages = [
+                {"role": "system", "content": "Respond in JSON format."}
+            ] + messages
+
+    return provider, cfg, messages, tools_list, image_config, rf_dict
+
+
 def _create_non_streaming_response(
     chat_request: CreateChatCompletionRequest,
     moderation: ModerationOutcome | None = None,
 ):
-    """Handle non-streaming chat completion via direct LangChain call."""
+    """Handle non-streaming chat completion via direct provider SDK call."""
     try:
         logger.info("=" * 80)
         logger.info(f"Chat request for model: {chat_request.model}")
         logger.info(f"Number of messages: {len(chat_request.messages)}")
 
-        provider = get_provider_from_model(chat_request.model)
         cfg = get_model_config(chat_request.model)
-
-        # Serialize request for hashing (canonical, deterministic)
         request_dict = _chat_request_to_dict(chat_request)
         request_bytes = json.dumps(request_dict, sort_keys=True).encode("utf-8")
 
-        # Image-generation models (xAI Grok, ByteDance Seedream) are served via a
-        # dedicated /images/generations endpoint — not the chat path — but are
-        # surfaced through this same endpoint, returning images out-of-band just
-        # like Gemini's inline-image models.
         if cfg.image_generation:
             return create_image_generation_response(
                 chat_request, request_bytes, moderation
             )
 
-        # Build the tools list first: some OpenAI models (gpt-5.6 family) must be
-        # constructed against the Responses API when function tools are bound.
-        tools_list = _build_tools_list(chat_request)
+        provider, cfg, messages, tools_list, image_config, rf_dict = _prepare_chat_call(
+            chat_request
+        )
 
-        model = get_chat_model_cached(
+        result = invoke_chat(
+            messages,
             model=chat_request.model,
-            temperature=float(chat_request.temperature)
-            if chat_request.temperature is not None
-            else 0.0,
+            temperature=(
+                float(chat_request.temperature)
+                if chat_request.temperature is not None
+                else 0.0
+            ),
             max_tokens=chat_request.max_tokens or 4096,
+            tools=tools_list,
+            response_format=rf_dict,
+            reasoning_effort=chat_request.reasoning_effort,
+            image_config=image_config,
             force_responses_api=_needs_responses_api_for_tools(
                 provider, cfg, tools_list
             ),
-            reasoning_effort=chat_request.reasoning_effort,
+            enable_prompt_cache=True,
         )
 
-        # Bind user tools and/or the native web search tool if requested.
-        if tools_list:
-            model = model.bind_tools(tools_list)
-
-        # Aspect ratio for Gemini's inline-image models rides in Gemini's
-        # image_config (these models leave image_aspect_ratio_param at its
-        # default, which is ImageConfig's own field name). Bound after
-        # bind_tools, which re-binds the base model and drops kwargs bound
-        # before it. Empty params mean the automatic path: bind nothing.
-        if cfg.image_output:
-            image_config = aspect_ratio_params(cfg, chat_request.aspect_ratio)
-            if image_config:
-                model = model.bind(image_config=image_config)
-
-        # Bind response_format if provided (json_object or json_schema).
-        # Anthropic does not support response_format via bind(); use
-        # with_structured_output() for json_schema instead (json_object has no
-        # Anthropic native equivalent and raises a clear error).
-        rf_dict: dict | None = None
-        if chat_request.response_format:
-            rf = _normalize_response_format(chat_request.response_format)
-            if rf.get("type", "text") != "text":
-                rf_dict = rf
-                if provider != "anthropic":
-                    model = model.bind(response_format=rf_dict)
-
-        langchain_messages = convert_messages(chat_request.messages)
-
-        # OpenAI (and compatible providers) require the word "json" to appear
-        # somewhere in the messages when response_format.type == "json_object".
-        # Inject a brief system instruction if none of the messages satisfy this.
-        if rf_dict and rf_dict.get("type") == "json_object":
-            if not _messages_contain_json_word(langchain_messages):
-                langchain_messages = [
-                    SystemMessage(content="Respond in JSON format.")
-                ] + langchain_messages
-
-        if rf_dict and provider == "anthropic":
-            response = _invoke_anthropic_structured(model, rf_dict, langchain_messages)
-        else:
-            response = model.invoke(
-                langchain_messages,
-                **non_streaming_invoke_kwargs(provider),
-                **prompt_cache_kwargs(provider, langchain_messages),
-            )
-
-        # Normalize content (Gemini may return a list of content parts, and
-        # image-generation models return image blocks alongside any text).
-        content_str, generated_images = _split_text_and_images(response.content)
-
+        content_str = result.content
         message_dict: dict[str, Any] = {
             "role": "assistant",
             "content": content_str,
         }
-        # Surface generated images out-of-band on the message. They are not part
-        # of the signed output hash (see _split_text_and_images).
-        if generated_images:
-            message_dict["images"] = generated_images
+        if result.images:
+            message_dict["images"] = result.images
 
-        finish_reason = "stop"
-        if hasattr(response, "tool_calls") and response.tool_calls:
+        finish_reason = result.finish_reason or "stop"
+        if result.tool_calls:
             finish_reason = "tool_calls"
-            message_dict["tool_calls"] = [
-                {
-                    "id": tc.get("id", ""),
-                    "type": "function",
-                    "function": {
-                        "name": tc.get("name", ""),
-                        "arguments": json.dumps(tc.get("args", {})),
-                    },
-                }
-                for tc in response.tool_calls
-            ]
+            message_dict["tool_calls"] = result.tool_calls
 
-        # For tool-call responses, hash the serialized tool calls so the
-        # signature covers which tools were invoked and with what arguments.
         if finish_reason == "tool_calls" and message_dict.get("tool_calls"):
             response_content = json.dumps(message_dict["tool_calls"], sort_keys=True)
         else:
@@ -410,7 +283,7 @@ def _create_non_streaming_response(
         tee_keys = get_tee_keys()
         signature = tee_keys.sign_data(msg_hash)
 
-        openai_response = {
+        openai_response: dict[str, Any] = {
             "id": f"chatcmpl-{uuid.uuid4()}",
             "object": "chat.completion",
             "created": timestamp,
@@ -433,10 +306,8 @@ def _create_non_streaming_response(
             f"Response Final\n\tTEE Signature: {signature}\n\tTEE request hash: {input_hash_hex}\n\tTEE output hash: {output_hash_hex}\n\tTEE timestamp: {timestamp}\n\tTEE ID: 0x{tee_keys.get_tee_id()}"
         )
 
-        usage = extract_usage(response)
+        usage = result.usage
         if usage:
-            # Surface the standard OpenAI usage triple on the response; the
-            # reasoning split rides along to the cost calculator via `usage`.
             openai_response["usage"] = openai_usage(
                 usage["prompt_tokens"],
                 usage["completion_tokens"],
@@ -454,13 +325,9 @@ def _create_non_streaming_response(
                 provider,
             )
 
-        # The moderation verdict rides inside the (sealed) response body like
-        # images/usage — not part of the output hash. Flagged requests also get
-        # content-free X-Moderation-* headers for the relay's strike policy.
         if moderation is not None and moderation.checked:
             openai_response["moderation"] = moderation.to_response_dict()
 
-        # Validate schema (the extra tee_* fields are preserved by returning dict directly)
         CreateChatCompletionResponse.from_dict(openai_response)
         if moderation is not None and moderation.flagged:
             return openai_response, 200, moderation.headers()
@@ -468,10 +335,6 @@ def _create_non_streaming_response(
 
     except Exception as e:
         logger.error(f"Chat completion error: {str(e)}", exc_info=True)
-        # Provider failures (their 5xx/429, a reset, a timeout) answer 502/504
-        # with the provider's own status and message so the relay and browser
-        # can tell "the model provider is struggling" from "the enclave has a
-        # bug" (500). See tee_gateway/errors.py for the payload.
         return error_response(e, fallback="Request processing failed")
 
 
@@ -479,194 +342,57 @@ def _create_streaming_response(
     chat_request: CreateChatCompletionRequest,
     moderation: ModerationOutcome | None = None,
 ):
-    """Handle streaming chat completion via direct LangChain call."""
+    """Handle streaming chat completion via direct provider SDK call."""
     try:
-        provider = get_provider_from_model(chat_request.model)
         cfg = get_model_config(chat_request.model)
-        # OpenAI and Anthropic stream tool calls as fragments that must be
-        # buffered and flushed once complete. Gemini emits complete tool calls.
-        buffer_tool_calls = provider in ["openai", "anthropic"]
-        # Gemini inline-image models return a single image rather than a token
-        # stream — invoke once and emit the result inside the SSE envelope.
-        image_output_model = cfg.image_output
-
         request_dict = _chat_request_to_dict(chat_request)
         request_bytes = json.dumps(request_dict, sort_keys=True).encode("utf-8")
 
-        # Image-generation models (xAI Grok, ByteDance Seedream) use a dedicated
-        # images endpoint; handle them without building a chat model.
-        if get_model_config(chat_request.model).image_generation:
+        if cfg.image_generation:
             return create_image_generation_streaming_response(
                 chat_request, request_bytes, moderation
             )
 
-        # Build the tools list first: some OpenAI models (gpt-5.6 family) must be
-        # constructed against the Responses API when function tools are bound.
-        tools_list = _build_tools_list(chat_request)
-
-        model = get_chat_model_cached(
-            model=chat_request.model,
-            temperature=float(chat_request.temperature)
-            if chat_request.temperature is not None
-            else 0.0,
-            max_tokens=chat_request.max_tokens or 4096,
-            force_responses_api=_needs_responses_api_for_tools(
-                provider, cfg, tools_list
-            ),
-            reasoning_effort=chat_request.reasoning_effort,
+        provider, cfg, messages, tools_list, image_config, rf_dict = _prepare_chat_call(
+            chat_request
         )
-
-        # Bind user tools and/or the native web search tool if requested.
-        if tools_list:
-            model = model.bind_tools(tools_list)
-
-        # Aspect ratio for the inline-image models (see the non-streaming path
-        # for why this is bound after bind_tools).
-        if image_output_model:
-            image_config = aspect_ratio_params(cfg, chat_request.aspect_ratio)
-            if image_config:
-                model = model.bind(image_config=image_config)
-
-        # Bind response_format if provided (json_object or json_schema).
-        # Anthropic does not support response_format via bind(); use
-        # with_structured_output() for json_schema instead (json_object has no
-        # Anthropic native equivalent and raises a clear error).
-        anthropic_structured_rf: dict | None = None
-        if chat_request.response_format:
-            rf = _normalize_response_format(chat_request.response_format)
-            if rf.get("type", "text") != "text":
-                if provider == "anthropic":
-                    anthropic_structured_rf = rf
-                else:
-                    model = model.bind(response_format=rf)
-
-        langchain_messages = convert_messages(chat_request.messages)
-
-        # OpenAI (and compatible providers) require the word "json" to appear
-        # somewhere in the messages when response_format.type == "json_object".
-        # Inject a brief system instruction if none of the messages satisfy this.
-        # `rf` is defined inside the `if chat_request.response_format` block above;
-        # guard with the same condition before accessing it.
-        if (
-            chat_request.response_format
-            and anthropic_structured_rf is None
-            and rf.get("type") == "json_object"
-        ):
-            if not _messages_contain_json_word(langchain_messages):
-                langchain_messages = [
-                    SystemMessage(content="Respond in JSON format.")
-                ] + langchain_messages
-
+        # OpenAI and Anthropic stream tool calls as JSON fragments that must be
+        # buffered and flushed once complete. Gemini emits complete tool calls.
+        buffer_tool_calls = provider in ("openai", "anthropic")
         tee_keys = get_tee_keys()
 
-        # For Anthropic structured output, with_structured_output() invokes
-        # synchronously and returns a complete dict — streaming partial JSON is
-        # not meaningful for schema-validated output. We invoke once and emit the
-        # full result as a single content chunk inside the SSE stream.
-        if anthropic_structured_rf is not None:
-            ai_msg = _invoke_anthropic_structured(
-                model, anthropic_structured_rf, langchain_messages
+        # Anthropic structured output: validate response_format upfront (before
+        # locking HTTP 200) and emit the schema-validated JSON in one chunk.
+        anthropic_structured_result = None
+        if rf_dict is not None and provider == "anthropic":
+            anthropic_structured_result = invoke_chat(
+                messages,
+                model=chat_request.model,
+                temperature=(
+                    float(chat_request.temperature)
+                    if chat_request.temperature is not None
+                    else 0.0
+                ),
+                max_tokens=chat_request.max_tokens or 4096,
+                tools=tools_list,
+                response_format=rf_dict,
+                reasoning_effort=chat_request.reasoning_effort,
+                image_config=image_config,
+                force_responses_api=False,
+                enable_prompt_cache=True,
             )
-            anthropic_structured_content: str | None = (
-                ai_msg.content
-                if isinstance(ai_msg.content, str)
-                else json.dumps(ai_msg.content)
-            )
-            # Capture usage now — the streaming loop never runs for this path,
-            # so final_usage would otherwise stay None and x402 cannot charge.
-            anthropic_structured_usage: dict[str, int] | None = None
-
-            if hasattr(ai_msg, "usage_metadata") and ai_msg.usage_metadata:
-                um = ai_msg.usage_metadata
-
-                structured_usage = extract_usage(ai_msg)
-                anthropic_structured_usage = {
-                    "input_tokens": um.get("input_tokens", 0),
-                    "output_tokens": um.get("output_tokens", 0),
-                    "total_tokens": um.get("total_tokens", 0),
-                    "cache_read": (
-                        structured_usage["cache_read_tokens"] if structured_usage else 0
-                    ),
-                    "cache_write": (
-                        structured_usage["cache_write_tokens"]
-                        if structured_usage
-                        else 0
-                    ),
-                }
-        else:
-            anthropic_structured_content = None
-            anthropic_structured_usage = None
 
         def generate():
             full_content = ""
-            final_usage = None
-            buffered_tool_calls = {}
+            final_usage: dict[str, Any] | None = None
+            buffered_tool_calls: dict[int, dict[str, Any]] = {}
             finish_reason = "stop"
             generated_images: list[str] = []
 
             try:
-                if image_output_model:
-                    # Image generation isn't a token stream: invoke once, emit
-                    # any caption text as a content delta, and carry the image
-                    # out-of-band on the final frame (it is not signed).
-                    response = model.invoke(langchain_messages)
-                    text_content, generated_images = _split_text_and_images(
-                        response.content
-                    )
-                    full_content = text_content
-                    if text_content:
-                        data = {
-                            "choices": [
-                                {
-                                    "delta": {
-                                        "content": text_content,
-                                        "role": "assistant",
-                                    },
-                                    "index": 0,
-                                    "finish_reason": None,
-                                }
-                            ],
-                            "model": chat_request.model,
-                        }
-                        yield f"data: {json.dumps(data)}\n\n"
-                    # BILLING (image output): Gemini bills each generated image as
-                    # ~1290 output tokens reported in candidates_token_count, which
-                    # langchain-google-genai folds into usage_metadata.output_tokens
-                    # (-> completion_tokens -> output_price_usd). So images are charged
-                    # purely via the normal token path; the image bytes themselves are
-                    # never metered by size. CAVEAT: if the provider omits usage_metadata
-                    # (langchain then yields None), final_usage stays None, the final
-                    # frame carries no 'usage', and compute_session_cost is skipped — the
-                    # client is NOT charged and gets a free image (fail-open). Acceptable
-                    # for now since Gemini reliably returns usage on success; revisit with
-                    # a ~1290-token-per-image fallback if that ever changes.
-                    if hasattr(response, "usage_metadata") and response.usage_metadata:
-                        final_usage = {}
-                        for k, v in response.usage_metadata.items():
-                            if isinstance(v, (int, float)):
-                                final_usage[k] = v
-                        # Thinking tokens are billed at the cheaper text rate; they
-                        # live in the nested output_token_details dict (skipped by
-                        # the int/float loop above), so pull them out explicitly.
-                        _otd = response.usage_metadata.get("output_token_details")
-                        if isinstance(_otd, dict) and isinstance(
-                            _otd.get("reasoning"), (int, float)
-                        ):
-                            final_usage["reasoning"] = _otd["reasoning"]
-                        # Cache counts are nested too (input_token_details).
-                        image_usage = extract_usage(response)
-                        if image_usage:
-                            final_usage["cache_read"] = image_usage["cache_read_tokens"]
-                            final_usage["cache_write"] = image_usage[
-                                "cache_write_tokens"
-                            ]
-                    chunks_iter: list = []
-                elif anthropic_structured_content is not None:
-                    # Emit the pre-computed structured result as a single chunk.
-                    # Seed final_usage from the synchronous invoke so the final
-                    # SSE chunk carries a 'usage' dict for the x402 cost calculator.
-                    full_content = anthropic_structured_content
-                    final_usage = anthropic_structured_usage
+                if anthropic_structured_result is not None:
+                    full_content = anthropic_structured_result.content
+                    final_usage = anthropic_structured_result.usage
                     data = {
                         "choices": [
                             {
@@ -678,85 +404,74 @@ def _create_streaming_response(
                         "model": chat_request.model,
                     }
                     yield f"data: {json.dumps(data)}\n\n"
-                    chunks_iter = []
+                    chunks_iter: Any = ()
                 else:
-                    # Terminal usage needs no per-call opt-in: every provider
-                    # is constructed with stream_usage=True (see
-                    # get_chat_model_cached).
-                    chunks_iter = model.stream(  # type: ignore[assignment]
-                        langchain_messages,
-                        **prompt_cache_kwargs(provider, langchain_messages),
+                    chunks_iter = stream_chat(
+                        messages,
+                        model=chat_request.model,
+                        temperature=(
+                            float(chat_request.temperature)
+                            if chat_request.temperature is not None
+                            else 0.0
+                        ),
+                        max_tokens=chat_request.max_tokens or 4096,
+                        tools=tools_list,
+                        response_format=rf_dict,
+                        reasoning_effort=chat_request.reasoning_effort,
+                        image_config=image_config,
+                        force_responses_api=_needs_responses_api_for_tools(
+                            provider, cfg, tools_list
+                        ),
+                        enable_prompt_cache=True,
                     )
 
                 for chunk in chunks_iter:
-                    # --- Text content ---
-                    if chunk.content:
-                        if isinstance(chunk.content, str):
-                            content_str = chunk.content
-                        elif isinstance(chunk.content, list):
-                            content_str = "".join(
-                                item.get("text", "")
-                                if isinstance(item, dict)
-                                else str(item)
-                                for item in chunk.content
-                            )
-                        else:
-                            content_str = str(chunk.content)
+                    if chunk.text:
+                        full_content += chunk.text
+                        data = {
+                            "choices": [
+                                {
+                                    "delta": {
+                                        "content": chunk.text,
+                                        "role": "assistant",
+                                    },
+                                    "index": 0,
+                                    "finish_reason": None,
+                                }
+                            ],
+                            "model": chat_request.model,
+                        }
+                        yield f"data: {json.dumps(data)}\n\n"
 
-                        if content_str:
-                            full_content += content_str
-                            data = {
-                                "choices": [
-                                    {
-                                        "delta": {
-                                            "content": content_str,
-                                            "role": "assistant",
-                                        },
-                                        "index": 0,
-                                        "finish_reason": None,
-                                    }
-                                ],
-                                "model": chat_request.model,
-                            }
-                            yield f"data: {json.dumps(data)}\n\n"
+                    if chunk.images:
+                        generated_images.extend(chunk.images)
 
-                    # --- Tool call chunks ---
-                    if hasattr(chunk, "tool_call_chunks") and chunk.tool_call_chunks:
+                    if chunk.tool_call_deltas:
                         finish_reason = "tool_calls"
-                        for tc_chunk in chunk.tool_call_chunks:
-                            tc_index = tc_chunk.get("index", 0)
-
+                        for tc_delta in chunk.tool_call_deltas:
+                            tc_index = tc_delta.get("index", 0)
                             if tc_index not in buffered_tool_calls:
                                 buffered_tool_calls[tc_index] = {
-                                    "id": tc_chunk.get("id", ""),
+                                    "id": tc_delta.get("id", ""),
                                     "type": "function",
                                     "function": {
-                                        "name": tc_chunk.get("name", ""),
+                                        "name": tc_delta.get("name", ""),
                                         "arguments": "",
                                     },
                                 }
-
-                            if tc_chunk.get("id"):
-                                buffered_tool_calls[tc_index]["id"] = tc_chunk["id"]
-                            if tc_chunk.get("name"):
+                            if tc_delta.get("id"):
+                                buffered_tool_calls[tc_index]["id"] = tc_delta["id"]
+                            if tc_delta.get("name"):
                                 buffered_tool_calls[tc_index]["function"]["name"] = (
-                                    tc_chunk["name"]
+                                    tc_delta["name"]
                                 )
-                            if tc_chunk.get("args"):
-                                args_value = tc_chunk["args"]
-                                if isinstance(args_value, dict):
-                                    args_str = json.dumps(args_value)
-                                elif isinstance(args_value, str):
-                                    args_str = args_value
-                                else:
-                                    args_str = str(args_value)
+                            if tc_delta.get("arguments"):
                                 buffered_tool_calls[tc_index]["function"][
                                     "arguments"
-                                ] += args_str
+                                ] += tc_delta["arguments"]
 
-                            # For providers that don't need buffering, emit each fragment immediately
                             if not buffer_tool_calls:
-                                delta = {
+                                delta: dict[str, Any] = {
                                     "role": "assistant",
                                     "tool_calls": [
                                         {
@@ -766,30 +481,18 @@ def _create_streaming_response(
                                         }
                                     ],
                                 }
-                                if tc_chunk.get("id"):
-                                    delta["tool_calls"][0]["id"] = tc_chunk["id"]
-                                if tc_chunk.get("name"):
+                                if tc_delta.get("id"):
+                                    delta["tool_calls"][0]["id"] = tc_delta["id"]
+                                if tc_delta.get("name"):
                                     delta["tool_calls"][0]["function"]["name"] = (
-                                        tc_chunk["name"]
+                                        tc_delta["name"]
                                     )
-                                if tc_chunk.get("args"):
-                                    args_value = tc_chunk["args"]
-                                    if isinstance(args_value, dict):
-                                        delta["tool_calls"][0]["function"][
-                                            "arguments"
-                                        ] = json.dumps(args_value)
-                                    elif isinstance(args_value, str):
-                                        delta["tool_calls"][0]["function"][
-                                            "arguments"
-                                        ] = args_value
-                                    else:
-                                        delta["tool_calls"][0]["function"][
-                                            "arguments"
-                                        ] = str(args_value)
-
-                                    if not delta["tool_calls"][0]["function"]:
-                                        del delta["tool_calls"][0]["function"]
-
+                                if tc_delta.get("arguments"):
+                                    delta["tool_calls"][0]["function"]["arguments"] = (
+                                        tc_delta["arguments"]
+                                    )
+                                if not delta["tool_calls"][0]["function"]:
+                                    del delta["tool_calls"][0]["function"]
                                 data = {
                                     "choices": [
                                         {
@@ -802,33 +505,13 @@ def _create_streaming_response(
                                 }
                                 yield f"data: {json.dumps(data)}\n\n"
 
-                    # --- Usage metadata ---
-                    # LangChain emits usage deltas for most providers, so those
-                    # are accumulated. The CUMULATIVE_USAGE_PROVIDERS (xAI,
-                    # Refuseless) send running-total snapshots instead, which
-                    # are handled separately below.
-                    chunk_usage = extract_usage(chunk)
-                    if chunk_usage:
-                        normalized_chunk_usage = {
-                            "input_tokens": chunk_usage["prompt_tokens"],
-                            "output_tokens": chunk_usage["completion_tokens"],
-                            "total_tokens": chunk_usage["total_tokens"],
-                            "reasoning": chunk_usage.get("reasoning_tokens", 0),
-                            "cache_read": chunk_usage.get("cache_read_tokens", 0),
-                            "cache_write": chunk_usage.get("cache_write_tokens", 0),
-                        }
-                        if provider in CUMULATIVE_USAGE_PROVIDERS:
-                            # Each chunk carries the running total so far. Keep
-                            # the latest one instead of summing every chunk,
-                            # which would count the prompt once per chunk.
-                            final_usage = normalized_chunk_usage
-                        else:
-                            if final_usage is None:
-                                final_usage = {}
-                            for key, value in normalized_chunk_usage.items():
-                                final_usage[key] = final_usage.get(key, 0) + value
+                    # Every provider adapter emits complete usage snapshots (not
+                    # per-chunk increments), so keeping the latest snapshot works
+                    # uniformly across OpenAI, Anthropic, Gemini, xAI, OpenRouter,
+                    # and Refuseless without double-counting.
+                    if chunk.usage:
+                        final_usage = chunk.usage
 
-                # Flush buffered tool calls for OpenAI/Anthropic
                 if buffer_tool_calls and buffered_tool_calls:
                     for tc_index, tc in buffered_tool_calls.items():
                         delta = {
@@ -853,9 +536,6 @@ def _create_streaming_response(
                         }
                         yield f"data: {json.dumps(data)}\n\n"
 
-                # Sign the completed response.
-                # For tool-call responses, hash the buffered tool calls so the
-                # signature covers the actual invocations.
                 timestamp = int(time.time())
                 if finish_reason == "tool_calls" and buffered_tool_calls:
                     tool_calls_list = [
@@ -871,7 +551,7 @@ def _create_streaming_response(
                 )
                 tee_signature = tee_keys.sign_data(msg_hash)
 
-                final_data = {
+                final_data: dict[str, Any] = {
                     "choices": [
                         {"delta": {}, "index": 0, "finish_reason": finish_reason}
                     ],
@@ -882,12 +562,8 @@ def _create_streaming_response(
                     "tee_output_hash": output_hash_hex,
                     "tee_id": f"0x{tee_keys.get_tee_id()}",
                 }
-                # Generated images travel out-of-band on the final frame; they
-                # are not part of the signed output hash.
                 if generated_images:
                     final_data["images"] = generated_images
-                # Moderation verdict rides the final frame the same way (the
-                # flag headers were already flushed with the response headers).
                 if moderation is not None and moderation.checked:
                     final_data["moderation"] = moderation.to_response_dict()
 
@@ -897,27 +573,14 @@ def _create_streaming_response(
 
                 if final_usage:
                     final_data["usage"] = openai_usage(
-                        final_usage.get("input_tokens", 0),
-                        final_usage.get("output_tokens", 0),
+                        final_usage.get("prompt_tokens", 0),
+                        final_usage.get("completion_tokens", 0),
                         final_usage.get("total_tokens", 0),
-                        final_usage.get("cache_read", 0),
-                        final_usage.get("cache_write", 0),
+                        final_usage.get("cache_read_tokens", 0),
+                        final_usage.get("cache_write_tokens", 0),
                     )
-                    # Pass thinking tokens (for the image dual-rate split) and
-                    # the cache split to the cost calculator in its own flat
-                    # names, without polluting the OpenAI usage block.
-                    cost_usage = {
-                        "prompt_tokens": final_usage.get("input_tokens", 0),
-                        "completion_tokens": final_usage.get("output_tokens", 0),
-                        "reasoning_tokens": final_usage.get("reasoning", 0),
-                        "cache_read_tokens": final_usage.get("cache_read", 0),
-                        "cache_write_tokens": final_usage.get("cache_write", 0),
-                    }
-                    cost = compute_session_cost(chat_request.model, cost_usage)
+                    cost = compute_session_cost(chat_request.model, final_usage)
                     if cost is not None:
-                        # final_data is hand-serialized to SSE via json.dumps below,
-                        # which doesn't go through Flask's JSONEncoder — so do the
-                        # serialization ourselves here.
                         final_data["opengradient"] = cost.model_dump(mode="json")
                     logger.info(
                         f"Stream completed — usage: {final_data['usage']}, "
@@ -936,14 +599,6 @@ def _create_streaming_response(
 
             except Exception as e:
                 logger.error(f"Streaming error: {str(e)}", exc_info=True)
-                # The HTTP status is already locked to 200 (headers flushed
-                # before the first chunk), so this in-band error event is the
-                # only channel left to tell the client why the stream died.
-                # `exception_type` is a content-free class name the client can
-                # bucket on; `error` carries the human-readable detail. This
-                # event IS the terminal marker for the error path — we do NOT
-                # emit a trailing `[DONE]`, which conventionally signals a
-                # clean completion and would mis-signal an errored stream.
                 error_payload = describe_exception(
                     e, fallback="Stream processing failed"
                 )
@@ -983,7 +638,7 @@ def _chat_request_to_dict(chat_request: CreateChatCompletionRequest) -> dict:
                 }
             )
         elif isinstance(msg, ChatCompletionRequestAssistantMessage):
-            m = {"role": "assistant", "content": msg.content or ""}
+            m: dict[str, Any] = {"role": "assistant", "content": msg.content or ""}
             if msg.tool_calls:
                 m["tool_calls"] = [
                     {
@@ -1010,7 +665,7 @@ def _chat_request_to_dict(chat_request: CreateChatCompletionRequest) -> dict:
                 {"role": "function", "content": msg.content, "name": msg.name}
             )
 
-    d = {
+    d: dict[str, Any] = {
         "model": chat_request.model,
         "messages": messages,
         "temperature": float(chat_request.temperature)

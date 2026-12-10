@@ -13,7 +13,8 @@ The repo must provide a stable AWS Nitro PCR when the code doesn't change in ord
 │   ├── body_preread.py      # Reads/refuses a paid POST body before x402 can answer 402
 │   ├── errors.py            # One error payload + outer status for provider vs gateway failures
 │   ├── gunicorn_conf.py     # Production server settings: one gthread worker, fatal worker exit
-│   ├── llm_backend.py       # LLM provider routing via LangChain, HTTP client management
+│   ├── llm_backend.py       # LLM provider routing, message normalization, HTTP client management
+│   ├── providers/           # Direct SDK adapters (openai_compat, anthropic_provider, google_provider)
 │   ├── image_generation.py  # Endpoint-based image gen (/images/generations): request shaping, URL→inline-bytes, signed responses
 │   ├── tee_manager.py       # TEE key generation, nitriding registration, response signing
 │   ├── web_search.py        # In-enclave web search: Exa client, execution, result formatting
@@ -98,14 +99,14 @@ Server configuration:
 
 1. **TEEKeyManager** (`tee_manager.py`) generates RSA-2048 key pair on startup and registers the public key hash with the nitriding daemon
 2. Incoming requests pass through x402 payment middleware before reaching handlers
-3. Requests are routed to the appropriate LLM provider via LangChain (`llm_backend.py`)
+3. Requests are routed directly to the official provider SDK (`openai`, `anthropic`, or `google-genai`) via `llm_backend.py` and `providers/`
 4. All responses are signed with RSA-PSS-SHA256 over `keccak256(requestHash || outputHash || timestamp)`
 5. Clients verify attestation → get public key → verify signatures
 
 ### Key Components
 
 - **`tee_manager.py`**: RSA key generation, nitriding registration (`/enclave/hash`), response signing
-- **`llm_backend.py`**: LangChain model instantiation, HTTP client management, provider routing from model name
+- **`llm_backend.py`** + **`providers/`**: Direct provider SDK adapters (`openai_compat.py`, `anthropic_provider.py`, `google_provider.py`), pooled HTTP clients, message normalization, and usage/cost extraction
 - **`model_registry.py`**: Maps model names to providers and per-token USD pricing (used by dynamic cost calculator)
 - **`definitions.py`**: On-chain constants (addresses, network IDs, payment amounts) — configure here for your deployment
 - **`web_search.py`**: Exa HTTP client, search execution, and result formatting/citation extraction (serves `/v1/web_search`)
@@ -240,36 +241,44 @@ is ignored. Every Qwen request sends `enable_prompt_expansion: false`, and
 every Krea request `model: berry` + `reasoning_level: medium`, and every
 MiniMax request `output_format: png` (`image_extra_params`).
 
-### Prompt caching
+### Prompt caching and provider-reported billing
 
 Providers bill input served from their prompt cache at a discount, and some
 bill writing to it at a premium. The gateway bills each the way the provider
 does:
 
-- `extract_usage` reports `cache_read_tokens` and `cache_write_tokens`,
-  both subsets of `prompt_tokens`, from whichever shape the provider package
-  gives (langchain's `input_token_details`, or a raw `prompt_tokens_details`).
-- `compute_session_cost` bills them at the model's `cache_read_price_usd` /
-  `cache_write_price_usd`. A model with no cache price bills cached tokens at
-  `input_price_usd`, which over-bills a hit but never under-bills it: set a
-  cache price only from the provider's published rate (Anthropic's pricing
-  page; for OpenRouter, the endpoint's `input_cache_read`).
+- Each provider adapter (`providers/openai_compat.py`,
+  `providers/anthropic_provider.py`, `providers/google_provider.py`) extracts
+  `cache_read_tokens` and `cache_write_tokens` (both subsets of
+  `prompt_tokens`) directly from the raw SDK response.
+- Providers that report exact request USD cost in their response — OpenRouter
+  (`usage.cost`, requested via `extra_body.usage={"include": True}`) and xAI
+  (`usage.cost_in_usd_ticks / 1e10`) — populate `usage["provider_cost_usd"]`.
+  `compute_session_cost` uses that exact USD figure whenever it is present,
+  finite, and `> 0`, falling back to registry token math otherwise.
+- When billing from the registry, `compute_session_cost` prices cached tokens
+  at the model's `cache_read_price_usd` / `cache_write_price_usd`. A model with
+  no cache price bills cached tokens at `input_price_usd`, which over-bills a
+  hit but never under-bills it: set a cache price only from the provider's
+  published rate (Anthropic's pricing page; for OpenRouter, the endpoint's
+  `input_cache_read`).
 - Responses carry the counts as `usage.prompt_tokens_details`
   (`cached_tokens`, plus `cache_write_tokens` when nonzero), present only
   when the provider cached something.
 - Cache prices are registered for the Claude, xAI and OpenRouter models.
   OpenAI, Gemini and ByteDance report cached tokens too, but have no cache
   price yet, so their hits still bill at the input rate.
-- xAI caches automatically but per server, so every xAI request sends a
-  `prompt_cache_key` (`prompt_cache_kwargs`): a hash of the conversation's
+- xAI caches automatically but per server, so every xAI chat request sends a
+  `prompt_cache_key` (`conversation_cache_key`): a hash of the conversation's
   opening messages, the same on every turn, which routes a conversation's
   turns to the server holding its cache.
 - Anthropic caches only on request, so Claude chat requests pass top-level
-  `cache_control` (`ANTHROPIC_CACHE_CONTROL`, 5-minute TTL) via
-  `prompt_cache_kwargs` (single-shot `/v1/completions` omits it so one-off
-  prompts don't pay the 1.25x write premium). Caller-supplied per-block
-  `cache_control` is stripped in `convert_messages` so callers can't incur
-  unpriced 1-hour (2x) writes or TTL/breakpoint 400s.
+  `cache_control` (`ANTHROPIC_CACHE_CONTROL`, 5-minute TTL) when
+  `enable_prompt_cache=True` (single-shot `/v1/completions` passes
+  `enable_prompt_cache=False` so one-off prompts don't pay the 1.25x write
+  premium). Caller-supplied per-block `cache_control` is stripped in
+  `convert_messages` so callers can't incur unpriced 1-hour (2x) writes or
+  TTL/breakpoint 400s.
 - Models with prompt-length cliff pricing (`long_context_threshold` /
   `long_context_multiplier` on `ModelConfig` — xAI ≥200k at 2x, Claude Haiku
   5.5 >100k at 5x) scale all token rates (input, cache read/write, output)

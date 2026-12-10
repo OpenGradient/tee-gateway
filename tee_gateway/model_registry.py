@@ -73,6 +73,10 @@ class ModelConfig:
     # Astra on). Set False on those; the backend then omits the field entirely
     # instead of sending a value.
     supports_temperature: bool = True
+    # Optional attachment capability gates (``None`` fails open so the provider
+    # decides; ``False`` rejects unsupported attachments with HTTP 400 upfront).
+    supports_image_inputs: Optional[bool] = None
+    supports_pdf_inputs: Optional[bool] = None
     # Image-output models (e.g. Gemini "nano banana") return generated images as
     # inline content blocks of a chat response. The backend requests the IMAGE
     # modality and the controller surfaces the image data on the response message.
@@ -145,8 +149,8 @@ class ModelConfig:
     # "nano banana"). These providers bill image output at a higher rate than
     # text/thinking output: image tokens at this rate, text + thinking tokens at
     # ``output_price_usd``. ``None`` => single-rate billing (all output at
-    # ``output_price_usd``). langchain folds image+text+thinking into one
-    # ``output_tokens`` count and only breaks out thinking (``reasoning``), so the
+    # ``output_price_usd``). ``google_provider`` folds image+text+thinking into
+    # ``completion_tokens`` and breaks out thinking (``reasoning_tokens``), so
     # billing splits reasoning at ``output_price_usd`` and the remainder here.
     image_output_price_usd: Optional[Decimal] = None
     # OpenAI's newest reasoning models (the gpt-5.6 family) apply a default
@@ -518,8 +522,7 @@ class SupportedModel(Enum):
     # 1.05M context window. Same reasoning_effort/function-tools conflict on
     # Chat Completions as the GPT-6 and gpt-5.6 families, so tools go through
     # the Responses API. OpenAI's model pages do not say whether `temperature`
-    # is accepted; every earlier GPT-6 model rejects it (and langchain only
-    # strips it for "gpt-5*" names), so supports_temperature=False.
+    # is accepted; every earlier GPT-6 model rejects it, so supports_temperature=False.
     GPT_6_2_ASTRA = ModelConfig(
         provider="openai",
         api_name="gpt-6.2-astra",
@@ -542,9 +545,7 @@ class SupportedModel(Enum):
     # Same reasoning_effort/function-tools conflict on Chat Completions as the
     # gpt-5.6 family, so it also routes through the Responses API for tools.
     # Reasoning-only sampling: the API rejects `temperature` with HTTP 400
-    # ("Unsupported parameter"), so supports_temperature=False. langchain's own
-    # workaround only strips temperature for model names starting with "gpt-5",
-    # which is why this model needs the registry flag.
+    # ("Unsupported parameter"), so supports_temperature=False.
     GPT_6_ASTRA = ModelConfig(
         provider="openai",
         api_name="gpt-6-astra",
@@ -1124,6 +1125,7 @@ class SupportedModel(Enum):
         cache_read_price_usd=_XAI_RETIRED_CACHE_READ_USD,
         long_context_threshold=_XAI_LONG_CONTEXT_THRESHOLD,
         long_context_multiplier=_XAI_LONG_CONTEXT_MULTIPLIER,
+        supports_image_inputs=False,
     )
     # -> grok-4.3 (low reasoning effort)
     GROK_4_FAST = ModelConfig(
@@ -1183,6 +1185,7 @@ class SupportedModel(Enum):
         cache_read_price_usd=_XAI_RETIRED_CACHE_READ_USD,
         long_context_threshold=_XAI_LONG_CONTEXT_THRESHOLD,
         long_context_multiplier=_XAI_LONG_CONTEXT_MULTIPLIER,
+        supports_image_inputs=False,
     )
     # Image generation via xAI's OpenAI-compatible /images/generations endpoint.
     # grok-2-image-1212 was retired in February 2026; grok-imagine-image is its
@@ -1707,6 +1710,7 @@ class SupportedModel(Enum):
         cache_read_price_usd=_XAI_RETIRED_CACHE_READ_USD,
         long_context_threshold=_XAI_LONG_CONTEXT_THRESHOLD,
         long_context_multiplier=_XAI_LONG_CONTEXT_MULTIPLIER,
+        supports_image_inputs=False,
     )
     GROK_3 = ModelConfig(
         provider="x-ai",

@@ -54,6 +54,27 @@ def _chunk(delta: dict, *, finish: str | None = None, usage: dict | None = None)
     return chunk
 
 
+def _completion(chunks: list[dict]) -> dict[str, Any]:
+    """The single response xAI returns for the same reply without streaming."""
+    content = "".join(
+        c["choices"][0]["delta"].get("content") or "" for c in chunks if c["choices"]
+    )
+    return {
+        "id": "chatcmpl-1",
+        "object": "chat.completion",
+        "created": 1,
+        "model": "grok-4.3",
+        "choices": [
+            {
+                "index": 0,
+                "message": {"role": "assistant", "content": content},
+                "finish_reason": "stop",
+            }
+        ],
+        "usage": chunks[-1].get("usage"),
+    }
+
+
 def _sse(chunks: list[dict]) -> bytes:
     events = "".join(f"data: {json.dumps(c)}\n\n" for c in chunks)
     return (events + "data: [DONE]\n\n").encode()
@@ -68,7 +89,13 @@ class TestXaiInvokeStreams(unittest.TestCase):
         sent: list[dict] = []
 
         def handler(req: httpx.Request) -> httpx.Response:
-            sent.append(json.loads(req.content))
+            body = json.loads(req.content)
+            sent.append(body)
+            if not body.get("stream"):
+                # Answer a stream=False request the way xAI would, so a
+                # regression fails on the stream assertion below rather than
+                # on the SDK misreading an SSE body.
+                return httpx.Response(200, json=_completion(chunks))
             return httpx.Response(
                 200,
                 headers={"content-type": "text/event-stream"},
@@ -140,7 +167,7 @@ class TestXaiInvokeStreams(unittest.TestCase):
             "function": {"name": "generate_image", "arguments": '{"prompt":'},
         }
         rest = {"index": 0, "function": {"arguments": '"a cat"}'}}
-        _, result = self._invoke(
+        body, result = self._invoke(
             [
                 _chunk({"role": "assistant", "tool_calls": [first]}),
                 _chunk({"tool_calls": [rest]}),
@@ -149,6 +176,7 @@ class TestXaiInvokeStreams(unittest.TestCase):
             tools=tools,
         )
 
+        self.assertIs(body["stream"], True)
         self.assertEqual(result.finish_reason, "tool_calls")
         self.assertEqual(
             result.tool_calls,

@@ -399,18 +399,16 @@ def stream(
             msg_obj = getattr(event, "message", None)
             raw_u = as_mapping(getattr(msg_obj, "usage", None))
             if raw_u is not None:
-                start_usage_raw = {
-                    "input_tokens": _int_or_zero(raw_u.get("input_tokens")),
-                    "cache_read_input_tokens": _int_or_zero(
-                        raw_u.get("cache_read_input_tokens")
-                    ),
-                    "cache_creation_input_tokens": _int_or_zero(
-                        raw_u.get("cache_creation_input_tokens")
-                    ),
-                    "output_tokens": _int_or_zero(raw_u.get("output_tokens")),
-                }
                 initial_usage = extract_anthropic_usage(raw_u)
                 if initial_usage is not None:
+                    start_usage_raw = {
+                        "input_tokens": _int_or_zero(raw_u.get("input_tokens")),
+                        "cache_read_input_tokens": initial_usage["cache_read_tokens"],
+                        "cache_creation_input_tokens": initial_usage[
+                            "cache_write_tokens"
+                        ],
+                        "output_tokens": initial_usage["completion_tokens"],
+                    }
                     yield StreamChunk(usage=initial_usage)
 
         elif etype == "content_block_start":

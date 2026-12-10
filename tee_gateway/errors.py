@@ -73,9 +73,8 @@ def _is_provider_exception(exc: BaseException) -> bool:
     """Whether ``exc`` came out of a provider client rather than our code.
 
     Matched by module: every provider SDK we route through lives under one
-    of these roots, and LangChain re-raises the SDK's own exception types.
-    httpx errors are treated as provider failures because the only outbound
-    httpx traffic from an inference request is to a provider.
+    of these roots. httpx errors are treated as provider failures because
+    the only outbound httpx traffic from an inference request is to a provider.
     """
     if isinstance(exc, httpx.HTTPError):
         return True
@@ -85,7 +84,6 @@ def _is_provider_exception(exc: BaseException) -> bool:
         "anthropic",
         "google",
         "xai_sdk",
-        "langchain_google_genai",
         "grpc",
         "aiohttp",
     }

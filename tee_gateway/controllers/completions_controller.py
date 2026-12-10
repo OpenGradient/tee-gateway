@@ -6,18 +6,11 @@ import logging
 import connexion
 from typing import Any
 
-from langchain_core.messages import HumanMessage
-
 from tee_gateway.models.create_completion_request import CreateCompletionRequest
 
 from tee_gateway.errors import error_response
 from tee_gateway.tee_manager import get_tee_keys, compute_tee_msg_hash
-from tee_gateway.llm_backend import (
-    get_chat_model_cached,
-    get_provider_from_model,
-    extract_usage,
-    non_streaming_invoke_kwargs,
-)
+from tee_gateway.llm_backend import invoke_chat, openai_usage
 from tee_gateway.pricing import compute_session_cost
 
 logger = logging.getLogger(__name__)
@@ -52,28 +45,21 @@ def create_completion(body):
 
         request_bytes = json.dumps(request_dict, sort_keys=True).encode("utf-8")
 
-        model = get_chat_model_cached(
+        messages = [{"role": "user", "content": body.prompt}]
+        result = invoke_chat(
+            messages,
             model=body.model,
-            temperature=float(body.temperature)
-            if body.temperature is not None
-            else 0.0,
+            temperature=(
+                float(body.temperature) if body.temperature is not None else 0.0
+            ),
             max_tokens=body.max_tokens or 4096,
+            # Single-shot completions never have a follow-up turn, so skip
+            # Anthropic's 1.25x cache write and xAI's conversation cache key.
+            enable_prompt_cache=False,
         )
 
-        messages = [HumanMessage(content=body.prompt)]
-        provider = get_provider_from_model(body.model)
-        response = model.invoke(messages, **non_streaming_invoke_kwargs(provider))
-
-        # Some providers can return content as a list of blocks; flatten to the
-        # text the caller expects.
-        if isinstance(response.content, list):
-            response_content = "".join(
-                item.get("text", "") if isinstance(item, dict) else str(item)
-                for item in response.content
-            )
-        else:
-            response_content = response.content or ""
-        usage = extract_usage(response)
+        response_content = result.content
+        usage = result.usage
 
         timestamp = int(time.time())
         msg_hash, input_hash_hex, output_hash_hex = compute_tee_msg_hash(
@@ -94,7 +80,17 @@ def create_completion(body):
                     "finish_reason": "stop",
                 }
             ],
-            "usage": usage,
+            "usage": (
+                openai_usage(
+                    usage["prompt_tokens"],
+                    usage["completion_tokens"],
+                    usage["total_tokens"],
+                    usage.get("cache_read_tokens", 0),
+                    usage.get("cache_write_tokens", 0),
+                )
+                if usage
+                else None
+            ),
             "tee_signature": signature,
             "tee_request_hash": input_hash_hex,
             "tee_output_hash": output_hash_hex,
@@ -109,6 +105,4 @@ def create_completion(body):
 
     except Exception as e:
         logger.error(f"Completion error: {str(e)}", exc_info=True)
-        # Provider failures answer 502/504 with the provider's status; only
-        # the gateway's own failures are 500 (see tee_gateway/errors.py).
         return error_response(e, fallback="Request processing failed")

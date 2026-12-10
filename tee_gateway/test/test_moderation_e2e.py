@@ -82,13 +82,9 @@ class _WireTestCase(unittest.TestCase):
         self.app = _build_app()
         self.client = self.app.test_client()
 
-        fake_response = MagicMock()
-        fake_response.content = "hello there"
-        fake_response.tool_calls = None
-        self.fake_model = MagicMock()
-        self.fake_model.invoke.return_value = fake_response
-        self.fake_model.bind_tools.return_value = self.fake_model
-        self.fake_model.bind.return_value = self.fake_model
+        from tee_gateway.providers.types import ChatResult
+
+        fake_result = ChatResult(content="hello there", usage=dict(_FAKE_USAGE))
 
         fake_cost = SessionCost(
             cost_opg=12345,
@@ -100,14 +96,8 @@ class _WireTestCase(unittest.TestCase):
         self.addCleanup(stack.close)
         stack.enter_context(
             patch(
-                "tee_gateway.controllers.chat_controller.get_chat_model_cached",
-                return_value=self.fake_model,
-            )
-        )
-        stack.enter_context(
-            patch(
-                "tee_gateway.controllers.chat_controller.extract_usage",
-                side_effect=lambda _resp: dict(_FAKE_USAGE),
+                "tee_gateway.controllers.chat_controller.invoke_chat",
+                return_value=fake_result,
             )
         )
         stack.enter_context(

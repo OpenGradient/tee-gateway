@@ -13,27 +13,41 @@ None of these tests require a running server, API keys, or nitriding.
 import base64
 import json
 import unittest
+from decimal import Decimal
 from typing import Optional
 from unittest import mock
 
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding
 from eth_hash.auto import keccak
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
 from tee_gateway import ohttp
 from tee_gateway.config import ProviderConfig
 from tee_gateway.llm_backend import (
     AttachmentValidationError,
+    build_request_options,
     canonical_user_content,
+    conversation_cache_key,
     convert_messages,
-    extract_usage,
-    get_chat_model_cached,
+    get_model_capabilities,
     get_provider_config,
     set_provider_config,
     validate_attachments,
 )
 from tee_gateway.model_registry import SupportedModel, get_model_config, get_rate_card
+from tee_gateway.providers.anthropic_provider import (
+    build_anthropic_payload,
+    extract_anthropic_usage,
+)
+from tee_gateway.providers.google_provider import (
+    build_google_request,
+    extract_google_usage,
+)
+from tee_gateway.providers.openai_compat import (
+    build_chat_payload,
+    build_responses_payload,
+    extract_openai_usage,
+)
 from tee_gateway.tee_manager import (
     TEEKeyManager,
     compute_ohttp_config_hash,
@@ -509,24 +523,20 @@ class TestModelRegistry(unittest.TestCase):
 
 
 class TestConvertMessages(unittest.TestCase):
-    """convert_messages translates OpenAI-format message dicts into LangChain
-    message objects that are sent to each provider. Incorrect conversion would
-    silently corrupt every request."""
+    """convert_messages normalizes OpenAI-format message dicts into plain
+    provider-neutral message dicts consumed by each provider adapter."""
 
     def test_user_message(self):
         result = convert_messages([{"role": "user", "content": "Hello"}])
-        self.assertIsInstance(result[0], HumanMessage)
-        self.assertEqual(result[0].content, "Hello")
+        self.assertEqual(result[0], {"role": "user", "content": "Hello"})
 
     def test_system_message(self):
         result = convert_messages([{"role": "system", "content": "Be concise"}])
-        self.assertIsInstance(result[0], SystemMessage)
-        self.assertEqual(result[0].content, "Be concise")
+        self.assertEqual(result[0], {"role": "system", "content": "Be concise"})
 
     def test_assistant_message(self):
         result = convert_messages([{"role": "assistant", "content": "Sure!"}])
-        self.assertIsInstance(result[0], AIMessage)
-        self.assertEqual(result[0].content, "Sure!")
+        self.assertEqual(result[0], {"role": "assistant", "content": "Sure!"})
 
     def test_tool_result_message(self):
         result = convert_messages(
@@ -538,12 +548,17 @@ class TestConvertMessages(unittest.TestCase):
                 }
             ]
         )
-        self.assertIsInstance(result[0], ToolMessage)
-        self.assertEqual(result[0].tool_call_id, "call_abc123")
-        self.assertEqual(result[0].content, '{"temperature": 72}')
+        self.assertEqual(
+            result[0],
+            {
+                "role": "tool",
+                "content": '{"temperature": 72}',
+                "tool_call_id": "call_abc123",
+            },
+        )
 
     def test_assistant_message_with_tool_calls(self):
-        """Tool call arguments must be JSON-parsed from the string form."""
+        """Tool calls are normalized to OpenAI wire shape with JSON-encoded arguments."""
         result = convert_messages(
             [
                 {
@@ -562,12 +577,15 @@ class TestConvertMessages(unittest.TestCase):
                 }
             ]
         )
-        self.assertIsInstance(result[0], AIMessage)
-        self.assertEqual(len(result[0].tool_calls), 1)
-        tc = result[0].tool_calls[0]
-        self.assertEqual(tc["name"], "get_weather")
-        self.assertEqual(tc["args"], {"location": "San Francisco"})
+        self.assertEqual(result[0]["role"], "assistant")
+        self.assertEqual(len(result[0]["tool_calls"]), 1)
+        tc = result[0]["tool_calls"][0]
         self.assertEqual(tc["id"], "call_1")
+        self.assertEqual(tc["type"], "function")
+        self.assertEqual(tc["function"]["name"], "get_weather")
+        self.assertEqual(
+            json.loads(tc["function"]["arguments"]), {"location": "San Francisco"}
+        )
 
     def test_multi_turn_order_preserved(self):
         msgs = [
@@ -577,9 +595,7 @@ class TestConvertMessages(unittest.TestCase):
         ]
         result = convert_messages(msgs)
         self.assertEqual(len(result), 3)
-        self.assertIsInstance(result[0], SystemMessage)
-        self.assertIsInstance(result[1], HumanMessage)
-        self.assertIsInstance(result[2], AIMessage)
+        self.assertEqual([m["role"] for m in result], ["system", "user", "assistant"])
 
     def test_user_content_text_parts_passthrough(self):
         """A list of text parts is passed through unchanged for the provider."""
@@ -594,9 +610,8 @@ class TestConvertMessages(unittest.TestCase):
                 }
             ]
         )
-        self.assertIsInstance(result[0], HumanMessage)
         self.assertEqual(
-            result[0].content,
+            result[0]["content"],
             [
                 {"type": "text", "text": "Hello "},
                 {"type": "text", "text": "world"},
@@ -606,8 +621,7 @@ class TestConvertMessages(unittest.TestCase):
     def test_empty_user_content_list_is_preserved(self):
         """Empty multimodal content lists should not be coerced to empty strings."""
         result = convert_messages([{"role": "user", "content": []}])
-        self.assertIsInstance(result[0], HumanMessage)
-        self.assertEqual(result[0].content, [])
+        self.assertEqual(result[0]["content"], [])
 
     def test_user_content_with_base64_image(self):
         """An image_url part is passed through unchanged; each provider converts
@@ -628,7 +642,7 @@ class TestConvertMessages(unittest.TestCase):
                 }
             ]
         )
-        content = result[0].content
+        content = result[0]["content"]
         self.assertIsInstance(content, list)
         self.assertEqual(content[0], {"type": "text", "text": "What is this?"})
         self.assertEqual(
@@ -659,7 +673,7 @@ class TestConvertMessages(unittest.TestCase):
                 }
             ]
         )
-        content = result[0].content
+        content = result[0]["content"]
         self.assertIsInstance(content, list)
         self.assertEqual(
             content[1],
@@ -687,7 +701,7 @@ class TestConvertMessages(unittest.TestCase):
             ]
         )
         self.assertEqual(
-            result[0].content,
+            result[0]["content"],
             [
                 {
                     "type": "image_url",
@@ -696,14 +710,10 @@ class TestConvertMessages(unittest.TestCase):
             ],
         )
 
-    def test_multimodal_blocks_convert_for_providers(self):
-        """The standard blocks produced here must be accepted by the provider
-        message converters — otherwise multimodal requests fail at send time.
-        This guards the cross-provider contract without needing network access."""
-        from langchain_anthropic.chat_models import _format_messages
-        from langchain_openai.chat_models.base import _convert_message_to_dict
-
-        msg = convert_messages(
+    def test_multimodal_blocks_convert_for_all_providers(self):
+        """The standard blocks produced here must be accepted by OpenAI,
+        Anthropic, and Google payload builders without needing network access."""
+        msgs = convert_messages(
             [
                 {
                     "role": "user",
@@ -725,17 +735,36 @@ class TestConvertMessages(unittest.TestCase):
                     ],
                 }
             ]
-        )[0]
+        )
 
         # Anthropic: file block -> document with application/pdf media type.
-        _system, anthropic_msgs = _format_messages([msg])
-        anthropic_types = {b["type"] for b in anthropic_msgs[0]["content"]}
+        anthropic_opts = build_request_options(
+            model="claude-sonnet-4-5", temperature=0.0, max_tokens=1024, messages=msgs
+        )
+        anthropic_payload = build_anthropic_payload(msgs, anthropic_opts, stream=False)
+        anthropic_types = {
+            b["type"] for b in anthropic_payload["messages"][0]["content"]
+        }
         self.assertEqual(anthropic_types, {"text", "image", "document"})
 
         # OpenAI: file block -> file_data data URI.
-        openai_msg = _convert_message_to_dict(msg)
-        openai_types = {b["type"] for b in openai_msg["content"]}
+        openai_opts = build_request_options(
+            model="gpt-4.1", temperature=0.0, max_tokens=1024, messages=msgs
+        )
+        openai_payload = build_chat_payload(msgs, openai_opts, stream=False)
+        openai_types = {b["type"] for b in openai_payload["messages"][0]["content"]}
         self.assertEqual(openai_types, {"text", "image_url", "file"})
+
+        # Google: text + image inline bytes + PDF inline bytes.
+        google_opts = build_request_options(
+            model="gemini-2.5-flash", temperature=0.0, max_tokens=1024, messages=msgs
+        )
+        contents, _cfg = build_google_request(msgs, google_opts)
+        self.assertEqual(len(contents), 1)
+        self.assertEqual(len(contents[0].parts), 3)
+        self.assertEqual(contents[0].parts[0].text, "Read these.")
+        self.assertEqual(contents[0].parts[1].inline_data.mime_type, "image/png")
+        self.assertEqual(contents[0].parts[2].inline_data.mime_type, "application/pdf")
 
     def test_full_tool_call_conversation(self):
         """End-to-end multi-turn with tool use: user → assistant (tool call) → tool result."""
@@ -759,11 +788,11 @@ class TestConvertMessages(unittest.TestCase):
         ]
         result = convert_messages(msgs)
         self.assertEqual(len(result), 3)
-        self.assertIsInstance(result[0], HumanMessage)
-        self.assertIsInstance(result[1], AIMessage)
-        self.assertEqual(len(result[1].tool_calls), 1)
-        self.assertIsInstance(result[2], ToolMessage)
-        self.assertEqual(result[2].tool_call_id, "call_xyz")
+        self.assertEqual(result[0]["role"], "user")
+        self.assertEqual(result[1]["role"], "assistant")
+        self.assertEqual(len(result[1]["tool_calls"]), 1)
+        self.assertEqual(result[2]["role"], "tool")
+        self.assertEqual(result[2]["tool_call_id"], "call_xyz")
 
 
 # ---------------------------------------------------------------------------
@@ -809,7 +838,6 @@ class TestValidateAttachments(unittest.TestCase):
         ]
 
     def test_plain_text_request_passes(self):
-        # No model instantiation should be needed for a text-only request.
         validate_attachments([{"role": "user", "content": "hi"}], "gpt-5")
 
     def test_image_blocked_when_model_lacks_support(self):
@@ -817,12 +845,20 @@ class TestValidateAttachments(unittest.TestCase):
             with self.assertRaises(AttachmentValidationError):
                 validate_attachments(self._image_msg("aGVsbG8="), "grok-4")
 
+    def test_retired_grok_models_block_images_from_registry(self):
+        for model in ("grok-4", "grok-code-fast-1", "grok-3-mini"):
+            with self.subTest(model=model):
+                self.assertEqual(
+                    get_model_capabilities(model).get("image_inputs"), False
+                )
+                with self.assertRaises(AttachmentValidationError):
+                    validate_attachments(self._image_msg("aGVsbG8="), model)
+
     def test_image_allowed_when_model_supports(self):
         with mock.patch(self.CAPS, return_value={"image_inputs": True}):
             validate_attachments(self._image_msg("aGVsbG8="), "gpt-5")
 
     def test_fails_open_when_profile_unknown(self):
-        # Empty profile (no capability data) must not block — provider decides.
         with mock.patch(self.CAPS, return_value={}):
             validate_attachments(self._image_msg("aGVsbG8="), "seed-2.0-lite")
 
@@ -873,226 +909,48 @@ class TestCanonicalUserContent(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
-# llm_backend.extract_usage
+# Provider usage extraction (OpenAI-compat, Anthropic, Google)
 # ---------------------------------------------------------------------------
 
 
 class TestExtractUsage(unittest.TestCase):
-    """Token usage feeds the dynamic x402 payment amount — wrong values mean
-    under- or over-charging."""
+    """Token usage and provider-reported USD cost feed dynamic x402 billing —
+    wrong values mean under- or over-charging."""
 
-    def test_extracts_all_token_counts(self):
-        mock_resp = type(
-            "R",
-            (),
+    def test_openai_chat_completions_usage(self):
+        usage = extract_openai_usage(
             {
-                "usage_metadata": {
-                    "input_tokens": 10,
-                    "output_tokens": 20,
-                    "total_tokens": 30,
-                }
+                "prompt_tokens": 73141,
+                "completion_tokens": 2141,
+                "total_tokens": 75282,
+                "prompt_tokens_details": {"audio_tokens": 0, "cached_tokens": 70000},
+                "completion_tokens_details": {"reasoning_tokens": 100},
             },
-        )()
-        usage = extract_usage(mock_resp)
-        self.assertEqual(usage["prompt_tokens"], 10)
-        self.assertEqual(usage["completion_tokens"], 20)
-        self.assertEqual(usage["total_tokens"], 30)
-
-    def test_returns_none_when_usage_metadata_is_none(self):
-        mock_resp = type("R", (), {"usage_metadata": None})()
-        self.assertIsNone(extract_usage(mock_resp))
-
-    def test_no_cache_details_reports_zero_cached(self):
-        mock_resp = type(
-            "R",
-            (),
-            {"usage_metadata": {"input_tokens": 10, "output_tokens": 2}},
-        )()
-        usage = extract_usage(mock_resp)
-        self.assertEqual(usage["cache_read_tokens"], 0)
-        self.assertEqual(usage["cache_write_tokens"], 0)
-
-    def test_openai_compatible_cache_read(self):
-        """langchain-openai (OpenAI, OpenRouter, xAI, ModelArk) maps
-        prompt_tokens_details.cached_tokens to input_token_details.cache_read;
-        prompt_tokens still counts the cached tokens."""
-        mock_resp = type(
-            "R",
-            (),
-            {
-                "usage_metadata": {
-                    "input_tokens": 73141,
-                    "output_tokens": 2141,
-                    "total_tokens": 75282,
-                    "input_token_details": {"audio": None, "cache_read": 70000},
-                }
-            },
-        )()
-        usage = extract_usage(mock_resp)
-        self.assertEqual(usage["prompt_tokens"], 73141)
-        self.assertEqual(usage["cache_read_tokens"], 70000)
-        self.assertEqual(usage["cache_write_tokens"], 0)
-
-    def test_anthropic_cache_read_and_creation(self):
-        """langchain-anthropic reports writes as cache_creation, or split by
-        TTL with cache_creation zeroed; the split must not double count."""
-        for details, write in (
-            ({"cache_read": 5000, "cache_creation": 1200}, 1200),
-            (
-                {
-                    "cache_read": 5000,
-                    "cache_creation": 0,
-                    "ephemeral_5m_input_tokens": 1200,
-                    "ephemeral_1h_input_tokens": 0,
-                },
-                1200,
-            ),
-        ):
-            with self.subTest(details=details):
-                mock_resp = type(
-                    "R",
-                    (),
-                    {
-                        "usage_metadata": {
-                            "input_tokens": 6300,
-                            "output_tokens": 50,
-                            "total_tokens": 6350,
-                            "input_token_details": details,
-                        }
-                    },
-                )()
-                usage = extract_usage(mock_resp)
-                self.assertEqual(usage["cache_read_tokens"], 5000)
-                self.assertEqual(usage["cache_write_tokens"], write)
-
-    def test_raw_openrouter_cache_counts(self):
-        mock_resp = type(
-            "R",
-            (),
-            {
-                "usage_metadata": None,
-                "response_metadata": {
-                    "token_usage": {
-                        "prompt_tokens": 100,
-                        "completion_tokens": 7,
-                        "total_tokens": 107,
-                        "prompt_tokens_details": {
-                            "cached_tokens": 60,
-                            "cache_write_tokens": 30,
-                        },
-                    }
-                },
-            },
-        )()
-        usage = extract_usage(mock_resp)
-        self.assertEqual(usage["cache_read_tokens"], 60)
-        self.assertEqual(usage["cache_write_tokens"], 30)
-
-    def test_recovers_openrouter_cache_write_when_usage_metadata_drops_it(self):
-        """langchain-openai populates usage_metadata with cache_read only,
-        dropping OpenRouter/OpenAI's cache_write_tokens; extract_usage
-        recovers cache_write_tokens from raw response_metadata.token_usage."""
-        mock_resp = type(
-            "R",
-            (),
-            {
-                "usage_metadata": {
-                    "input_tokens": 100,
-                    "output_tokens": 7,
-                    "total_tokens": 107,
-                    "input_token_details": {"cache_read": 60},
-                },
-                "response_metadata": {
-                    "token_usage": {
-                        "prompt_tokens": 100,
-                        "completion_tokens": 7,
-                        "total_tokens": 107,
-                        "prompt_tokens_details": {
-                            "cached_tokens": 60,
-                            "cache_write_tokens": 30,
-                        },
-                    }
-                },
-            },
-        )()
-        usage = extract_usage(mock_resp)
-        self.assertEqual(usage["cache_read_tokens"], 60)
-        self.assertEqual(usage["cache_write_tokens"], 30)
-
-    def test_extract_usage_handles_pydantic_prompt_tokens_details(self):
-        class _Details:
-            def model_dump(self):
-                return {"cached_tokens": 40, "cache_write_tokens": 10}
-
-        mock_resp = type(
-            "R",
-            (),
-            {
-                "usage_metadata": None,
-                "response_metadata": {
-                    "token_usage": {
-                        "prompt_tokens": 100,
-                        "completion_tokens": 5,
-                        "total_tokens": 105,
-                        "prompt_tokens_details": _Details(),
-                    }
-                },
-            },
-        )()
-        usage = extract_usage(mock_resp)
-        self.assertEqual(usage["cache_read_tokens"], 40)
-        self.assertEqual(usage["cache_write_tokens"], 10)
-
-    def test_returns_none_when_attribute_missing(self):
-        mock_resp = type("R", (), {})()
-        self.assertIsNone(extract_usage(mock_resp))
-
-    def test_falls_back_to_raw_chat_completion_usage(self):
-        mock_resp = type(
-            "R",
-            (),
-            {
-                "usage_metadata": None,
-                "response_metadata": {
-                    "token_usage": {
-                        "prompt_tokens": 11,
-                        "completion_tokens": 7,
-                        "total_tokens": 18,
-                        "completion_tokens_details": {"reasoning_tokens": 3},
-                    }
-                },
-            },
-        )()
-        usage = extract_usage(mock_resp)
+            provider="openai",
+        )
         self.assertEqual(
             usage,
             {
-                "prompt_tokens": 11,
-                "completion_tokens": 7,
-                "total_tokens": 18,
-                "reasoning_tokens": 3,
-                "cache_read_tokens": 0,
+                "prompt_tokens": 73141,
+                "completion_tokens": 2141,
+                "total_tokens": 75282,
+                "reasoning_tokens": 100,
+                "cache_read_tokens": 70000,
                 "cache_write_tokens": 0,
             },
         )
 
-    def test_falls_back_to_raw_responses_usage(self):
-        mock_resp = type(
-            "R",
-            (),
+    def test_openai_responses_api_usage(self):
+        usage = extract_openai_usage(
             {
-                "usage_metadata": None,
-                "response_metadata": {
-                    "usage": {
-                        "input_tokens": 13,
-                        "output_tokens": 5,
-                        "total_tokens": 18,
-                        "output_tokens_details": {"reasoning_tokens": 2},
-                    }
-                },
+                "input_tokens": 13,
+                "output_tokens": 5,
+                "total_tokens": 18,
+                "input_tokens_details": {"cached_tokens": 4},
+                "output_tokens_details": {"reasoning_tokens": 2},
             },
-        )()
-        usage = extract_usage(mock_resp)
+            provider="openai",
+        )
         self.assertEqual(
             usage,
             {
@@ -1100,32 +958,159 @@ class TestExtractUsage(unittest.TestCase):
                 "completion_tokens": 5,
                 "total_tokens": 18,
                 "reasoning_tokens": 2,
-                "cache_read_tokens": 0,
+                "cache_read_tokens": 4,
                 "cache_write_tokens": 0,
             },
         )
 
+    def test_openrouter_cache_counts_and_exact_usd_cost(self):
+        usage = extract_openai_usage(
+            {
+                "prompt_tokens": 100,
+                "completion_tokens": 7,
+                "total_tokens": 107,
+                "cost": 0.000425,
+                "prompt_tokens_details": {
+                    "cached_tokens": 60,
+                    "cache_write_tokens": 30,
+                },
+            },
+            provider="openrouter",
+        )
+        assert usage is not None
+        self.assertEqual(usage["cache_read_tokens"], 60)
+        self.assertEqual(usage["cache_write_tokens"], 30)
+        self.assertEqual(usage["provider_cost_usd"], Decimal("0.000425"))
 
-if __name__ == "__main__":
-    unittest.main()
+    def test_xai_ticks_and_reasoning_tokens_folded_into_completion(self):
+        """xAI Chat Completions excludes reasoning_tokens from completion_tokens
+        and reports exact USD cost in cost_in_usd_ticks (1e-10 USD per tick)."""
+        usage = extract_openai_usage(
+            {
+                "prompt_tokens": 500,
+                "completion_tokens": 40,
+                "total_tokens": 640,
+                "prompt_tokens_details": {"cached_tokens": 300},
+                "completion_tokens_details": {"reasoning_tokens": 100},
+                "cost_in_usd_ticks": 12_500_000,  # $0.00125
+            },
+            provider="x-ai",
+        )
+        assert usage is not None
+        self.assertEqual(usage["prompt_tokens"], 500)
+        self.assertEqual(usage["completion_tokens"], 140)
+        self.assertEqual(usage["reasoning_tokens"], 100)
+        self.assertEqual(usage["cache_read_tokens"], 300)
+        self.assertEqual(usage["provider_cost_usd"], Decimal("0.00125"))
+
+    def test_openai_handles_pydantic_details(self):
+        class _Details:
+            def model_dump(self):
+                return {"cached_tokens": 40, "cache_write_tokens": 10}
+
+        class _Usage:
+            def model_dump(self):
+                return {
+                    "prompt_tokens": 100,
+                    "completion_tokens": 5,
+                    "total_tokens": 105,
+                    "prompt_tokens_details": _Details(),
+                }
+
+        usage = extract_openai_usage(_Usage(), provider="openrouter")
+        assert usage is not None
+        self.assertEqual(usage["cache_read_tokens"], 40)
+        self.assertEqual(usage["cache_write_tokens"], 10)
+
+    def test_anthropic_cache_read_and_creation(self):
+        """Anthropic excludes cache counts from input_tokens; extract_anthropic_usage
+        adds them back so prompt_tokens is total input, without double-counting TTL splits."""
+        for raw, write in (
+            (
+                {
+                    "input_tokens": 100,
+                    "output_tokens": 50,
+                    "cache_read_input_tokens": 5000,
+                    "cache_creation_input_tokens": 1200,
+                },
+                1200,
+            ),
+            (
+                {
+                    "input_tokens": 100,
+                    "output_tokens": 50,
+                    "cache_read_input_tokens": 5000,
+                    "cache_creation_input_tokens": 0,
+                    "cache_creation": {
+                        "ephemeral_5m_input_tokens": 1200,
+                        "ephemeral_1h_input_tokens": 0,
+                    },
+                },
+                1200,
+            ),
+        ):
+            with self.subTest(raw=raw):
+                usage = extract_anthropic_usage(raw)
+                assert usage is not None
+                self.assertEqual(usage["prompt_tokens"], 6300)
+                self.assertEqual(usage["completion_tokens"], 50)
+                self.assertEqual(usage["cache_read_tokens"], 5000)
+                self.assertEqual(usage["cache_write_tokens"], write)
+
+    def test_anthropic_streaming_delta_merges_message_start_base(self):
+        """During streaming, message_start has input/cache tokens and message_delta
+        only carries cumulative output_tokens (leaving input fields None)."""
+        base = {
+            "input_tokens": 100,
+            "cache_read_input_tokens": 500,
+            "cache_creation_input_tokens": 200,
+            "output_tokens": 1,
+        }
+        usage = extract_anthropic_usage(
+            {"input_tokens": None, "output_tokens": 42}, base=base
+        )
+        assert usage is not None
+        self.assertEqual(usage["prompt_tokens"], 800)
+        self.assertEqual(usage["completion_tokens"], 42)
+        self.assertEqual(usage["cache_read_tokens"], 500)
+        self.assertEqual(usage["cache_write_tokens"], 200)
+
+    def test_google_usage_with_thoughts_and_cache(self):
+        usage = extract_google_usage(
+            {
+                "prompt_token_count": 200,
+                "candidates_token_count": 30,
+                "thoughts_token_count": 70,
+                "cached_content_token_count": 120,
+                "total_token_count": 300,
+            }
+        )
+        self.assertEqual(
+            usage,
+            {
+                "prompt_tokens": 200,
+                "completion_tokens": 100,
+                "total_tokens": 300,
+                "reasoning_tokens": 70,
+                "cache_read_tokens": 120,
+                "cache_write_tokens": 0,
+            },
+        )
+
+    def test_returns_none_when_usage_missing(self):
+        self.assertIsNone(extract_openai_usage(None, provider="openai"))
+        self.assertIsNone(extract_anthropic_usage(None))
+        self.assertIsNone(extract_google_usage(None))
 
 
 # ---------------------------------------------------------------------------
-# temperature omission (supports_temperature=False)
+# Temperature omission, prompt caching, and wire-payload shaping
 # ---------------------------------------------------------------------------
 
 
 class TestTemperatureOmission(unittest.TestCase):
-    """Models flagged ``supports_temperature=False`` must be constructed with no
-    temperature at all.
-
-    Clients always send a temperature (chat-app pins 0.0, and it is part of the
-    signed request hash), so a model whose API rejects the field — Anthropic
-    from Opus 4.7 on, OpenAI from GPT-6 Astra on — fails every single request
-    with HTTP 400 "Unsupported parameter: 'temperature' is not supported with
-    this model" unless the backend drops it. ``None`` is what makes each
-    langchain-<provider> package omit the key from the outgoing payload.
-    """
+    """Models flagged ``supports_temperature=False`` must omit temperature from
+    the outgoing wire payload across every provider."""
 
     _saved_config: Optional[ProviderConfig] = None
 
@@ -1148,63 +1133,110 @@ class TestTemperatureOmission(unittest.TestCase):
     def tearDownClass(cls) -> None:
         if cls._saved_config is not None:
             set_provider_config(cls._saved_config)
-        get_chat_model_cached.cache_clear()
+
+    @staticmethod
+    def _opts(
+        model: str,
+        *,
+        temperature: float = 0.0,
+        max_tokens: int = 1024,
+        messages=None,
+        force_responses_api: bool = False,
+        enable_prompt_cache: bool = True,
+        reasoning_effort: Optional[str] = None,
+    ):
+        msgs = messages if messages is not None else [{"role": "user", "content": "hi"}]
+        return build_request_options(
+            model=model,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            messages=msgs,
+            force_responses_api=force_responses_api,
+            enable_prompt_cache=enable_prompt_cache,
+            reasoning_effort=reasoning_effort,
+        )
 
     def test_gpt_6_astra_omits_temperature(self):
-        model = get_chat_model_cached("gpt-6-astra", 0.0, 1024)
-        self.assertIsNone(model.temperature)
-        self.assertNotIn("temperature", model._default_params)
+        msgs = [{"role": "user", "content": "hi"}]
+        opts = self._opts("gpt-6-astra", messages=msgs)
+        self.assertIsNone(opts.temperature)
+        payload = build_chat_payload(msgs, opts, stream=False)
+        self.assertNotIn("temperature", payload)
 
     def test_gpt_6_astra_omits_temperature_on_responses_api(self):
-        """The Responses API path (used when tools are bound) must drop it too."""
-        model = get_chat_model_cached("gpt-6-astra", 0.0, 1024, True)
-        self.assertIsNone(model.temperature)
-        self.assertNotIn("temperature", model._default_params)
+        msgs = [{"role": "user", "content": "hi"}]
+        opts = self._opts("gpt-6-astra", messages=msgs, force_responses_api=True)
+        self.assertIsNone(opts.temperature)
+        payload = build_responses_payload(msgs, opts, stream=False)
+        self.assertNotIn("temperature", payload)
 
     def test_opus_omits_temperature(self):
-        model = get_chat_model_cached("claude-opus-5", 0.0, 1024)
-        self.assertIsNone(model.temperature)
+        msgs = [{"role": "user", "content": "hi"}]
+        opts = self._opts("claude-opus-5", messages=msgs)
+        self.assertIsNone(opts.temperature)
+        payload = build_anthropic_payload(msgs, opts, stream=False)
+        self.assertNotIn("temperature", payload)
 
-    def test_xai_requests_carry_a_conversation_cache_key(self):
+    def test_xai_requests_carry_a_conversation_cache_key_and_max_tokens(self):
         """xAI caches per server: every turn of a conversation sends the same
-        prompt_cache_key so it reaches the server holding its cache."""
-        from tee_gateway.llm_backend import prompt_cache_kwargs
-
-        opening = [SystemMessage(content="sys"), HumanMessage(content="hello")]
-        later_turn = opening + [
-            AIMessage(content="hi there"),
-            HumanMessage(content="tell me more"),
+        prompt_cache_key, and xAI takes max_tokens rather than max_completion_tokens."""
+        opening = [
+            {"role": "system", "content": "sys"},
+            {"role": "user", "content": "hello"},
         ]
-        first = prompt_cache_kwargs("x-ai", opening)
-        self.assertEqual(first, prompt_cache_kwargs("x-ai", later_turn))
+        later_turn = opening + [
+            {"role": "assistant", "content": "hi there"},
+            {"role": "user", "content": "tell me more"},
+        ]
+        key1 = conversation_cache_key(opening)
+        self.assertEqual(key1, conversation_cache_key(later_turn))
         self.assertNotEqual(
-            first,
-            prompt_cache_kwargs(
-                "x-ai", [SystemMessage(content="sys"), HumanMessage(content="bye")]
+            key1,
+            conversation_cache_key(
+                [
+                    {"role": "system", "content": "sys"},
+                    {"role": "user", "content": "bye"},
+                ]
             ),
         )
-        self.assertEqual(prompt_cache_kwargs("openai", opening), {})
 
-        model = get_chat_model_cached("grok-4.7", 0.0, 1024)
-        payload = model._get_request_payload(opening, **first)
-        self.assertEqual(payload["prompt_cache_key"], first["prompt_cache_key"])
+        opts = self._opts("grok-4.7", messages=opening, enable_prompt_cache=True)
+        self.assertEqual(opts.prompt_cache_key, key1)
+        payload = build_chat_payload(opening, opts, stream=False)
+        self.assertEqual(payload["prompt_cache_key"], key1)
+        self.assertEqual(payload["max_tokens"], 1024)
+        self.assertNotIn("max_completion_tokens", payload)
+
+        # OpenAI does not get a prompt_cache_key and uses max_completion_tokens.
+        oai_opts = self._opts("gpt-4.1", messages=opening, enable_prompt_cache=True)
+        self.assertIsNone(oai_opts.prompt_cache_key)
+        oai_payload = build_chat_payload(opening, oai_opts, stream=False)
+        self.assertEqual(oai_payload["max_completion_tokens"], 1024)
+        self.assertNotIn("max_tokens", oai_payload)
+
+    def test_o3_maps_system_role_to_developer(self):
+        msgs = [
+            {"role": "system", "content": "Be terse."},
+            {"role": "user", "content": "hi"},
+        ]
+        opts = self._opts("o3", messages=msgs)
+        payload = build_chat_payload(msgs, opts, stream=False)
+        self.assertEqual(payload["messages"][0]["role"], "developer")
 
     def test_anthropic_requests_automatic_prompt_caching(self):
         """Anthropic caches only on request: chat requests pass top-level
-        cache_control via prompt_cache_kwargs (5-minute automatic caching),
-        while calls without prompt_cache_kwargs (/v1/completions) omit it so
-        single-shot prompts do not pay the 1.25x cache-write premium."""
-        from tee_gateway.llm_backend import convert_messages, prompt_cache_kwargs
+        cache_control (5-minute automatic caching), while /v1/completions
+        sets enable_prompt_cache=False so single-shot prompts do not pay 1.25x."""
+        msgs = [{"role": "user", "content": "hi"}]
 
-        model = get_chat_model_cached("claude-opus-5", 0.0, 1024)
-        msgs = [HumanMessage(content="hi")]
-
-        kwargs = prompt_cache_kwargs("anthropic", msgs)
-        self.assertEqual(kwargs, {"cache_control": {"type": "ephemeral"}})
-        chat_payload = model._get_request_payload(msgs, **kwargs)
+        chat_opts = self._opts("claude-opus-5", messages=msgs, enable_prompt_cache=True)
+        chat_payload = build_anthropic_payload(msgs, chat_opts, stream=False)
         self.assertEqual(chat_payload["cache_control"], {"type": "ephemeral"})
 
-        completion_payload = model._get_request_payload(msgs)
+        comp_opts = self._opts(
+            "claude-opus-5", messages=msgs, enable_prompt_cache=False
+        )
+        completion_payload = build_anthropic_payload(msgs, comp_opts, stream=False)
         self.assertNotIn("cache_control", completion_payload)
 
         # Caller-supplied block-level cache_control (e.g. 1h TTL billed at 2x
@@ -1233,7 +1265,12 @@ class TestTemperatureOmission(unittest.TestCase):
                 },
             ]
         )
-        stripped_payload = model._get_request_payload(converted, **kwargs)
+        stripped_opts = self._opts(
+            "claude-opus-5", messages=converted, enable_prompt_cache=True
+        )
+        stripped_payload = build_anthropic_payload(
+            converted, stripped_opts, stream=False
+        )
         self.assertEqual(stripped_payload["cache_control"], {"type": "ephemeral"})
         for block in stripped_payload["system"]:
             self.assertNotIn("cache_control", block)
@@ -1242,140 +1279,159 @@ class TestTemperatureOmission(unittest.TestCase):
                 self.assertNotIn("cache_control", block)
 
     def test_gemini_4_argon_omits_temperature(self):
-        """langchain-google-genai rejects temperature=None at construction, so
-        the Google path has to clear it afterwards — and it must then be absent
-        from the generation config actually sent."""
-        model = get_chat_model_cached("gemini-4-argon", 0.0, 1024)
-        self.assertIsNone(model.temperature)
-        self.assertIsNone(model._prepare_params(stop=None).temperature)
+        msgs = [{"role": "user", "content": "hi"}]
+        opts = self._opts("gemini-4-argon", messages=msgs)
+        self.assertIsNone(opts.temperature)
+        _, config = build_google_request(msgs, opts)
+        self.assertIsNone(config.temperature)
 
     def test_gemini_image_model_omits_temperature(self):
-        """The inline-image Google path builds its own client and must clear
-        temperature the same way."""
-        model = get_chat_model_cached("gemini-nano-banana-3", 0.0, 1024)
-        self.assertIsNone(model.temperature)
-        self.assertIsNone(model._prepare_params(stop=None).temperature)
+        msgs = [{"role": "user", "content": "draw a cat"}]
+        opts = self._opts("gemini-nano-banana-3", messages=msgs)
+        self.assertIsNone(opts.temperature)
+        _, config = build_google_request(msgs, opts)
+        self.assertIsNone(config.temperature)
+        self.assertEqual(config.response_modalities, ["TEXT", "IMAGE"])
 
     def test_gemini_image_model_keeps_temperature(self):
-        model = get_chat_model_cached("gemini-nano-banana-2.1", 0.0, 1024)
-        self.assertEqual(model.temperature, 0.0)
+        msgs = [{"role": "user", "content": "draw a cat"}]
+        opts = self._opts("gemini-nano-banana-2.1", messages=msgs)
+        self.assertEqual(opts.temperature, 0.0)
+        _, config = build_google_request(msgs, opts)
+        self.assertEqual(config.temperature, 0.0)
 
     def test_temperature_supporting_model_keeps_it(self):
-        model = get_chat_model_cached("gpt-4.1", 0.0, 1024)
-        self.assertEqual(model.temperature, 0.0)
-        self.assertEqual(model._default_params.get("temperature"), 0.0)
+        msgs = [{"role": "user", "content": "hi"}]
+        opts = self._opts("gpt-4.1", messages=msgs)
+        self.assertEqual(opts.temperature, 0.0)
+        payload = build_chat_payload(msgs, opts, stream=False)
+        self.assertEqual(payload.get("temperature"), 0.0)
 
     def test_forced_temperature_still_applied(self):
-        model = get_chat_model_cached("o4-mini", 0.0, 1024)
-        self.assertEqual(model.temperature, 1.0)
+        msgs = [{"role": "user", "content": "hi"}]
+        opts = self._opts("o4-mini", messages=msgs)
+        self.assertEqual(opts.temperature, 1.0)
+        payload = build_chat_payload(msgs, opts, stream=False)
+        self.assertEqual(payload.get("temperature"), 1.0)
 
     def test_every_supports_temperature_false_model_builds_without_it(self):
         """Registry-wide: nothing flagged False may reach a provider with a value."""
+        msgs = [{"role": "user", "content": "hi"}]
         for supported in SupportedModel:
             cfg = supported.value
             if cfg.supports_temperature or cfg.image_generation:
                 continue
             with self.subTest(model=cfg.api_name):
-                model = get_chat_model_cached(cfg.api_name, 0.0, 1024)
-                self.assertIsNone(model.temperature)
+                opts = self._opts(cfg.api_name, messages=msgs)
+                self.assertIsNone(opts.temperature)
+                if cfg.provider == "anthropic":
+                    self.assertNotIn(
+                        "temperature", build_anthropic_payload(msgs, opts, stream=False)
+                    )
+                elif cfg.provider == "google":
+                    _, gcfg = build_google_request(msgs, opts)
+                    self.assertIsNone(gcfg.temperature)
+                else:
+                    self.assertNotIn(
+                        "temperature", build_chat_payload(msgs, opts, stream=False)
+                    )
 
 
 class TestOpenRouterProviderRouting(unittest.TestCase):
-    """OpenRouter models route by price unless the registry pins a provider."""
+    """OpenRouter models route by price unless the registry pins a provider,
+    and always request exact USD usage accounting (usage.include=True)."""
 
-    _saved_config: Optional[ProviderConfig] = None
-
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls._saved_config = get_provider_config()
-        set_provider_config(ProviderConfig(openrouter_api_key="test-openrouter-key"))
-
-    @classmethod
-    def tearDownClass(cls) -> None:
-        if cls._saved_config is not None:
-            set_provider_config(cls._saved_config)
-        get_chat_model_cached.cache_clear()
+    @staticmethod
+    def _payload(model: str, reasoning_effort: Optional[str] = None) -> dict:
+        msgs = [{"role": "user", "content": "hi"}]
+        opts = build_request_options(
+            model=model,
+            temperature=0.0,
+            max_tokens=1024,
+            messages=msgs,
+            reasoning_effort=reasoning_effort,
+        )
+        return build_chat_payload(msgs, opts, stream=False)
 
     def test_ergo_1_0_pinned_to_bedrock_global(self):
-        # The bare "amazon-bedrock" slug would also match its pricier us
-        # endpoint, which the registry rate would under-bill.
-        model = get_chat_model_cached("ergo-1.0", 0.0, 1024)
-        self.assertEqual(model.model_name, "amazon/ergo-1.0")
-        self.assertIsNone(model.temperature)
+        payload = self._payload("ergo-1.0")
+        self.assertEqual(payload["model"], "amazon/ergo-1.0")
+        self.assertNotIn("temperature", payload)
         self.assertEqual(
-            model.extra_body,
+            payload["extra_body"],
             {
                 "provider": {
                     "order": ["amazon-bedrock/global"],
                     "allow_fallbacks": False,
-                }
+                },
+                "usage": {"include": True},
             },
         )
 
     def test_deepseek_v4_pro_pinned_to_together(self):
-        model = get_chat_model_cached("deepseek-v4-pro", 0.0, 1024)
-        self.assertEqual(model.model_name, "deepseek/deepseek-v4-pro-0813")
+        payload = self._payload("deepseek-v4-pro")
+        self.assertEqual(payload["model"], "deepseek/deepseek-v4-pro-0813")
         self.assertEqual(
-            model.extra_body,
-            {"provider": {"order": ["together"], "allow_fallbacks": False}},
+            payload["extra_body"],
+            {
+                "provider": {"order": ["together"], "allow_fallbacks": False},
+                "usage": {"include": True},
+            },
         )
 
     def test_unpinned_model_sorts_by_price(self):
-        model = get_chat_model_cached("hy3", 0.0, 1024)
-        self.assertEqual(model.extra_body, {"provider": {"sort": "price"}})
+        payload = self._payload("hy3")
+        self.assertEqual(
+            payload["extra_body"],
+            {"provider": {"sort": "price"}, "usage": {"include": True}},
+        )
 
 
 class TestReasoningEffortTranslation(unittest.TestCase):
     """One translation per provider; omitted means nothing is sent."""
 
-    _saved_config: Optional[ProviderConfig] = None
-
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls._saved_config = get_provider_config()
-        set_provider_config(
-            ProviderConfig(
-                openai_api_key="test-openai-key",
-                bytedance_api_key="test-bytedance-key",
-                openrouter_api_key="test-openrouter-key",
-                moonshot_api_key="test-moonshot-key",
-                nearai_api_key="test-nearai-key",
-                refuseless_api_key="test-refuseless-key",
-            )
+    @staticmethod
+    def _payload(
+        model: str,
+        *,
+        temperature: float = 0.0,
+        reasoning_effort: Optional[str] = None,
+    ) -> dict:
+        msgs = [{"role": "user", "content": "hi"}]
+        opts = build_request_options(
+            model=model,
+            temperature=temperature,
+            max_tokens=1024,
+            messages=msgs,
+            reasoning_effort=reasoning_effort,
         )
-
-    @classmethod
-    def tearDownClass(cls) -> None:
-        if cls._saved_config is not None:
-            set_provider_config(cls._saved_config)
-        get_chat_model_cached.cache_clear()
+        return build_chat_payload(msgs, opts, stream=False)
 
     def test_omitted_sends_nothing(self):
-        model = get_chat_model_cached("deepseek-v4-flash", 0.0, 1024)
-        self.assertIsNone(model.reasoning_effort)
-        self.assertIsNone(model.extra_body)
+        payload = self._payload("deepseek-v4-flash")
+        self.assertNotIn("reasoning_effort", payload)
+        self.assertNotIn("extra_body", payload)
 
     def test_modelark_none_is_the_thinking_switch_alone(self):
-        model = get_chat_model_cached("deepseek-v4-flash", 0.0, 1024, False, "none")
-        self.assertEqual(model.extra_body, {"thinking": {"type": "disabled"}})
-        self.assertNotIn("reasoning_effort", model._default_params)
+        payload = self._payload("deepseek-v4-flash", reasoning_effort="none")
+        self.assertEqual(payload["extra_body"], {"thinking": {"type": "disabled"}})
+        self.assertNotIn("reasoning_effort", payload)
 
     def test_modelark_level_is_sent_as_is(self):
-        model = get_chat_model_cached("deepseek-v4-flash", 0.0, 1024, False, "high")
-        self.assertEqual(model._default_params["reasoning_effort"], "high")
-        self.assertIsNone(model.extra_body)
+        payload = self._payload("deepseek-v4-flash", reasoning_effort="high")
+        self.assertEqual(payload["reasoning_effort"], "high")
+        self.assertNotIn("extra_body", payload)
 
     def test_openrouter_uses_its_reasoning_object(self):
-        model = get_chat_model_cached("deepseek-v4-pro", 0.0, 1024, False, "none")
-        self.assertEqual(model.extra_body["reasoning"], {"effort": "none"})
+        payload = self._payload("deepseek-v4-pro", reasoning_effort="none")
+        self.assertEqual(payload["extra_body"]["reasoning"], {"effort": "none"})
         self.assertEqual(
-            model.extra_body["provider"],
+            payload["extra_body"]["provider"],
             {"order": ["together"], "allow_fallbacks": False},
         )
+        self.assertEqual(payload["extra_body"]["usage"], {"include": True})
 
     def test_refuseless_kimi_maps_to_its_three_levels(self):
-        # Kimi K3 takes low/high/max only and cannot turn thinking off; the
-        # abliterated weights on Refuseless keep those levels.
         for sent, expected in (
             ("none", "low"),
             ("low", "low"),
@@ -1383,8 +1439,8 @@ class TestReasoningEffortTranslation(unittest.TestCase):
             ("high", "high"),
         ):
             with self.subTest(sent=sent):
-                model = get_chat_model_cached("kimi-k3.1-pro", 0.0, 1024, False, sent)
-                self.assertEqual(model._default_params["reasoning_effort"], expected)
+                payload = self._payload("kimi-k3.1-pro", reasoning_effort=sent)
+                self.assertEqual(payload["reasoning_effort"], expected)
 
     def test_refuseless_deepseek_fast_keeps_none(self):
         for sent, expected in (
@@ -1394,22 +1450,19 @@ class TestReasoningEffortTranslation(unittest.TestCase):
             ("high", "high"),
         ):
             with self.subTest(sent=sent):
-                model = get_chat_model_cached(
-                    "deepseek-v4.1-flash-abliterated-fast", 0.7, 1024, False, sent
+                payload = self._payload(
+                    "deepseek-v4.1-flash-abliterated-fast",
+                    temperature=0.7,
+                    reasoning_effort=sent,
                 )
-                self.assertEqual(model._default_params["reasoning_effort"], expected)
-                self.assertEqual(
-                    str(model.openai_api_base), "https://api.refuseless.com/v1"
-                )
-                self.assertEqual(model.temperature, 0.7)
+                self.assertEqual(payload["reasoning_effort"], expected)
+                self.assertEqual(payload["temperature"], 0.7)
 
     def test_refuseless_kimi_omitted_sends_nothing(self):
-        model = get_chat_model_cached("kimi-k3.1-pro", 0.0, 1024)
-        self.assertEqual(model.model_name, "kimi-k3.1-pro-abliterated")
-        self.assertEqual(str(model.openai_api_base), "https://api.refuseless.com/v1")
-        self.assertIsNone(model.temperature)
-        self.assertNotIn("reasoning_effort", model._default_params)
-        self.assertNotIn("temperature", model._default_params)
+        payload = self._payload("kimi-k3.1-pro")
+        self.assertEqual(payload["model"], "kimi-k3.1-pro-abliterated")
+        self.assertNotIn("reasoning_effort", payload)
+        self.assertNotIn("temperature", payload)
 
     def test_nearai_sends_medium_up_to_high(self):
         for sent, expected in (
@@ -1419,30 +1472,29 @@ class TestReasoningEffortTranslation(unittest.TestCase):
             ("high", "high"),
         ):
             with self.subTest(sent=sent):
-                model = get_chat_model_cached(
-                    "deepseek-v4.1-flash-abliterated", 0.0, 1024, False, sent
+                payload = self._payload(
+                    "deepseek-v4.1-flash-abliterated", reasoning_effort=sent
                 )
-                self.assertEqual(model._default_params["reasoning_effort"], expected)
+                self.assertEqual(payload["reasoning_effort"], expected)
 
     def test_nearai_omitted_sends_nothing(self):
-        model = get_chat_model_cached("deepseek-v4.1-flash-abliterated", 0.0, 1024)
+        payload = self._payload("deepseek-v4.1-flash-abliterated")
         self.assertEqual(
-            model.model_name, "deepseek-ai/DeepSeek-V4.1-Flash-1017-abliterated"
+            payload["model"], "deepseek-ai/DeepSeek-V4.1-Flash-1017-abliterated"
         )
-        self.assertEqual(str(model.openai_api_base), "https://cloud-api.near.ai/v1")
-        # It takes a temperature, so the pinned 0.0 is sent.
-        self.assertEqual(model.temperature, 0.0)
-        self.assertNotIn("reasoning_effort", model._default_params)
+        self.assertEqual(payload["temperature"], 0.0)
+        self.assertNotIn("reasoning_effort", payload)
 
     def test_refuseless_deepseek_omitted_sends_nothing(self):
-        model = get_chat_model_cached(
-            "deepseek-v4.1-flash-abliterated-refuseless", 0.0, 1024
-        )
-        self.assertEqual(model.model_name, "deepseek-v4.1-flash-abliterated")
-        self.assertEqual(str(model.openai_api_base), "https://api.refuseless.com/v1")
-        self.assertEqual(model.temperature, 0.0)
-        self.assertNotIn("reasoning_effort", model._default_params)
+        payload = self._payload("deepseek-v4.1-flash-abliterated-refuseless")
+        self.assertEqual(payload["model"], "deepseek-v4.1-flash-abliterated")
+        self.assertEqual(payload["temperature"], 0.0)
+        self.assertNotIn("reasoning_effort", payload)
 
     def test_openai_takes_it_as_is(self):
-        model = get_chat_model_cached("gpt-5.4", 0.0, 1024, False, "low")
-        self.assertEqual(model._default_params["reasoning_effort"], "low")
+        payload = self._payload("gpt-5.4", reasoning_effort="low")
+        self.assertEqual(payload["reasoning_effort"], "low")
+
+
+if __name__ == "__main__":
+    unittest.main()

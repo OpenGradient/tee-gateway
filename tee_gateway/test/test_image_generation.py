@@ -1155,9 +1155,7 @@ class TestExtractImageInputs(unittest.TestCase):
 
     @staticmethod
     def _human(content):
-        from langchain_core.messages import HumanMessage
-
-        return HumanMessage(content=content)
+        return {"role": "user", "content": content}
 
     def test_joins_text_across_turns_no_references(self):
         msgs = [self._human("a red cube"), self._human("make it blue")]
@@ -1181,7 +1179,7 @@ class TestExtractImageInputs(unittest.TestCase):
         self.assertEqual(prompt, "add a hat")
         self.assertEqual(refs, [data_uri])
 
-    def test_extracts_langchain_image_block_with_base64_and_url(self):
+    def test_extracts_image_block_with_base64_and_url(self):
         msgs = [
             self._human(
                 [

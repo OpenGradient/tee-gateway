@@ -161,6 +161,13 @@ def _assert_usage_and_cost(test: unittest.TestCase, response: dict, model: str) 
 
     cost = _assert_positive_cost(test, response)
     cfg = get_model_config(model)
+    if cfg.provider in ("openrouter", "x-ai"):
+        # OpenRouter (usage.cost) and xAI (usage.cost_in_usd_ticks) report the
+        # exact USD charged by the provider, which compute_session_cost uses
+        # verbatim instead of local registry token math (so dynamic OpenRouter
+        # routing or provider-side rate updates won't match local registry math
+        # to 1e-12). _assert_positive_cost already verified > 0 and OPG<->USD.
+        return
     details = usage.get("prompt_tokens_details") or {}
     in_tok = usage["prompt_tokens"]
     write_tok = min(in_tok, int(details.get("cache_write_tokens") or 0))

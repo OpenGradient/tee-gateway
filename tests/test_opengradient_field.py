@@ -49,18 +49,12 @@ def _chat_request() -> CreateChatCompletionRequest:
 class TestChatNonStreamingOpengradient(unittest.TestCase):
     def test_opengradient_block_embedded_when_cost_computed(self):
         from tee_gateway.controllers import chat_controller
+        from tee_gateway.providers.types import ChatResult
 
-        fake_response = MagicMock()
-        fake_response.content = "hello"
-        fake_response.tool_calls = None
-        fake_model = MagicMock()
-        fake_model.invoke.return_value = fake_response
+        fake_result = ChatResult(content="hello", usage=dict(_FAKE_USAGE))
 
         with (
-            patch.object(
-                chat_controller, "get_chat_model_cached", return_value=fake_model
-            ),
-            patch.object(chat_controller, "extract_usage", return_value=_FAKE_USAGE),
+            patch.object(chat_controller, "invoke_chat", return_value=fake_result),
             patch.object(
                 chat_controller, "compute_session_cost", return_value=_fake_cost()
             ),
@@ -83,20 +77,14 @@ class TestChatNonStreamingOpengradient(unittest.TestCase):
         """Cached input rides in usage.prompt_tokens_details, OpenAI's shape,
         and the cost calculator sees the cache split."""
         from tee_gateway.controllers import chat_controller
+        from tee_gateway.providers.types import ChatResult
 
-        fake_response = MagicMock()
-        fake_response.content = "hello"
-        fake_response.tool_calls = None
-        fake_model = MagicMock()
-        fake_model.invoke.return_value = fake_response
         usage = dict(_FAKE_USAGE, cache_read_tokens=8, cache_write_tokens=0)
+        fake_result = ChatResult(content="hello", usage=usage)
         compute = MagicMock(return_value=_fake_cost())
 
         with (
-            patch.object(
-                chat_controller, "get_chat_model_cached", return_value=fake_model
-            ),
-            patch.object(chat_controller, "extract_usage", return_value=usage),
+            patch.object(chat_controller, "invoke_chat", return_value=fake_result),
             patch.object(chat_controller, "compute_session_cost", compute),
             patch.object(
                 chat_controller, "get_tee_keys", return_value=_fake_tee_keys()
@@ -120,25 +108,19 @@ class TestChatNonStreamingOpengradient(unittest.TestCase):
         )
         self.assertEqual(compute.call_args.args[1]["cache_read_tokens"], 8)
 
-    def test_xai_non_streaming_disables_provider_streaming(self):
+    def test_xai_non_streaming_uses_invoke_chat(self):
+        """Non-streaming xAI chat uses invoke_chat (stream=False on the wire)."""
         from tee_gateway.controllers import chat_controller
+        from tee_gateway.providers.types import ChatResult
 
-        fake_response = MagicMock()
-        fake_response.content = "hello"
-        fake_response.tool_calls = None
-        fake_model = MagicMock()
-        fake_model.invoke.return_value = fake_response
+        fake_result = ChatResult(content="hello", usage=dict(_FAKE_USAGE))
         request = _chat_request()
         request.model = "grok-4.3"
 
         with (
             patch.object(
-                chat_controller, "get_chat_model_cached", return_value=fake_model
-            ),
-            patch.object(
-                chat_controller, "get_provider_from_model", return_value="x-ai"
-            ),
-            patch.object(chat_controller, "extract_usage", return_value=_FAKE_USAGE),
+                chat_controller, "invoke_chat", return_value=fake_result
+            ) as mock_invoke,
             patch.object(
                 chat_controller, "compute_session_cost", return_value=_fake_cost()
             ),
@@ -153,23 +135,17 @@ class TestChatNonStreamingOpengradient(unittest.TestCase):
         ):
             chat_controller._create_non_streaming_response(request)
 
-        fake_model.invoke.assert_called_once()
-        self.assertFalse(fake_model.invoke.call_args.kwargs["stream"])
+        mock_invoke.assert_called_once()
+        self.assertTrue(mock_invoke.call_args.kwargs["enable_prompt_cache"])
 
     def test_opengradient_block_absent_when_compute_returns_none(self):
         from tee_gateway.controllers import chat_controller
+        from tee_gateway.providers.types import ChatResult
 
-        fake_response = MagicMock()
-        fake_response.content = "hello"
-        fake_response.tool_calls = None
-        fake_model = MagicMock()
-        fake_model.invoke.return_value = fake_response
+        fake_result = ChatResult(content="hello", usage=dict(_FAKE_USAGE))
 
         with (
-            patch.object(
-                chat_controller, "get_chat_model_cached", return_value=fake_model
-            ),
-            patch.object(chat_controller, "extract_usage", return_value=_FAKE_USAGE),
+            patch.object(chat_controller, "invoke_chat", return_value=fake_result),
             patch.object(chat_controller, "compute_session_cost", return_value=None),
             patch.object(
                 chat_controller, "get_tee_keys", return_value=_fake_tee_keys()
@@ -188,25 +164,12 @@ class TestChatNonStreamingOpengradient(unittest.TestCase):
 class TestChatStreamingOpengradient(unittest.TestCase):
     def test_final_sse_event_carries_opengradient(self):
         from tee_gateway.controllers import chat_controller
+        from tee_gateway.providers.types import StreamChunk
 
-        chunk = MagicMock()
-        chunk.content = "hello"
-        chunk.tool_call_chunks = []
-        chunk.usage_metadata = {
-            "input_tokens": 10,
-            "output_tokens": 20,
-            "total_tokens": 30,
-        }
-        fake_model = MagicMock()
-        fake_model.stream.return_value = iter([chunk])
+        chunk = StreamChunk(text="hello", usage=dict(_FAKE_USAGE))
 
         with (
-            patch.object(
-                chat_controller, "get_chat_model_cached", return_value=fake_model
-            ),
-            patch.object(
-                chat_controller, "get_provider_from_model", return_value="openai"
-            ),
+            patch.object(chat_controller, "stream_chat", return_value=iter([chunk])),
             patch.object(
                 chat_controller, "compute_session_cost", return_value=_fake_cost()
             ),
@@ -238,32 +201,20 @@ class TestChatStreamingOpengradient(unittest.TestCase):
         # xAI reports cumulative usage on every chunk; the final usage must be
         # the last snapshot, not the sum of all snapshots.
         from tee_gateway.controllers import chat_controller
+        from tee_gateway.providers.types import StreamChunk
 
-        first = MagicMock()
-        first.content = "hel"
-        first.tool_call_chunks = []
-        first.usage_metadata = {
-            "input_tokens": 10,
-            "output_tokens": 5,
-            "total_tokens": 15,
-        }
-        second = MagicMock()
-        second.content = "lo"
-        second.tool_call_chunks = []
-        second.usage_metadata = {
-            "input_tokens": 10,
-            "output_tokens": 20,
-            "total_tokens": 30,
-        }
-        fake_model = MagicMock()
-        fake_model.stream.return_value = iter([first, second])
+        first = StreamChunk(
+            text="hel",
+            usage={"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+        )
+        second = StreamChunk(
+            text="lo",
+            usage={"prompt_tokens": 10, "completion_tokens": 20, "total_tokens": 30},
+        )
 
         with (
             patch.object(
-                chat_controller, "get_chat_model_cached", return_value=fake_model
-            ),
-            patch.object(
-                chat_controller, "get_provider_from_model", return_value="x-ai"
+                chat_controller, "stream_chat", return_value=iter([first, second])
             ),
             patch.object(
                 chat_controller, "compute_session_cost", return_value=_fake_cost()
@@ -298,32 +249,20 @@ class TestChatStreamingOpengradient(unittest.TestCase):
         # Refuseless, like xAI, reports cumulative usage on every chunk; the
         # final usage must be the last snapshot, not the sum of all snapshots.
         from tee_gateway.controllers import chat_controller
+        from tee_gateway.providers.types import StreamChunk
 
-        first = MagicMock()
-        first.content = "hel"
-        first.tool_call_chunks = []
-        first.usage_metadata = {
-            "input_tokens": 10,
-            "output_tokens": 5,
-            "total_tokens": 15,
-        }
-        second = MagicMock()
-        second.content = "lo"
-        second.tool_call_chunks = []
-        second.usage_metadata = {
-            "input_tokens": 10,
-            "output_tokens": 20,
-            "total_tokens": 30,
-        }
-        fake_model = MagicMock()
-        fake_model.stream.return_value = iter([first, second])
+        first = StreamChunk(
+            text="hel",
+            usage={"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+        )
+        second = StreamChunk(
+            text="lo",
+            usage={"prompt_tokens": 10, "completion_tokens": 20, "total_tokens": 30},
+        )
 
         with (
             patch.object(
-                chat_controller, "get_chat_model_cached", return_value=fake_model
-            ),
-            patch.object(
-                chat_controller, "get_provider_from_model", return_value="refuseless"
+                chat_controller, "stream_chat", return_value=iter([first, second])
             ),
             patch.object(
                 chat_controller, "compute_session_cost", return_value=_fake_cost()
@@ -358,11 +297,9 @@ class TestChatStreamingOpengradient(unittest.TestCase):
 class TestCompletionsOpengradient(unittest.TestCase):
     def test_opengradient_block_embedded_on_completion(self):
         from tee_gateway.controllers import completions_controller
+        from tee_gateway.providers.types import ChatResult
 
-        fake_response = MagicMock()
-        fake_response.content = "world"
-        fake_model = MagicMock()
-        fake_model.invoke.return_value = fake_response
+        fake_result = ChatResult(content="world", usage=dict(_FAKE_USAGE))
 
         fake_request = MagicMock()
         fake_request.is_json = True
@@ -376,12 +313,7 @@ class TestCompletionsOpengradient(unittest.TestCase):
         with (
             patch("connexion.request", fake_request),
             patch.object(
-                completions_controller,
-                "get_chat_model_cached",
-                return_value=fake_model,
-            ),
-            patch.object(
-                completions_controller, "extract_usage", return_value=_FAKE_USAGE
+                completions_controller, "invoke_chat", return_value=fake_result
             ),
             patch.object(
                 completions_controller,
@@ -405,13 +337,11 @@ class TestCompletionsOpengradient(unittest.TestCase):
         self.assertIn("opengradient", resp)
         self.assertEqual(resp["opengradient"]["cost_opg"], "12345")
 
-    def test_xai_completion_disables_provider_streaming(self):
+    def test_xai_completion_disables_prompt_cache(self):
         from tee_gateway.controllers import completions_controller
+        from tee_gateway.providers.types import ChatResult
 
-        fake_response = MagicMock()
-        fake_response.content = "world"
-        fake_model = MagicMock()
-        fake_model.invoke.return_value = fake_response
+        fake_result = ChatResult(content="world", usage=dict(_FAKE_USAGE))
 
         fake_request = MagicMock()
         fake_request.is_json = True
@@ -425,13 +355,8 @@ class TestCompletionsOpengradient(unittest.TestCase):
         with (
             patch("connexion.request", fake_request),
             patch.object(
-                completions_controller,
-                "get_chat_model_cached",
-                return_value=fake_model,
-            ),
-            patch.object(
-                completions_controller, "extract_usage", return_value=_FAKE_USAGE
-            ),
+                completions_controller, "invoke_chat", return_value=fake_result
+            ) as mock_invoke,
             patch.object(
                 completions_controller,
                 "compute_session_cost",
@@ -450,8 +375,8 @@ class TestCompletionsOpengradient(unittest.TestCase):
         ):
             completions_controller.create_completion(body)
 
-        fake_model.invoke.assert_called_once()
-        self.assertFalse(fake_model.invoke.call_args.kwargs["stream"])
+        mock_invoke.assert_called_once()
+        self.assertFalse(mock_invoke.call_args.kwargs["enable_prompt_cache"])
 
 
 class TestSessionCostCalculatorMissingBlock(unittest.TestCase):

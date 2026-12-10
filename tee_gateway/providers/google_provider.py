@@ -316,9 +316,9 @@ def build_google_request(
         inject_skip_thought_signature=_requires_thought_signature(cfg.api_name),
     )
 
-    config_kwargs: dict[str, Any] = {
-        "max_output_tokens": opts.max_tokens,
-    }
+    config_kwargs: dict[str, Any] = {}
+    if cfg.supports_max_tokens:
+        config_kwargs["max_output_tokens"] = opts.max_tokens
     if system_instruction is not None:
         config_kwargs["system_instruction"] = system_instruction
     if opts.temperature is not None:

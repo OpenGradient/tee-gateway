@@ -1399,6 +1399,21 @@ class TestTemperatureOmission(unittest.TestCase):
         _, config = build_google_request(msgs, opts)
         self.assertIsNone(config.temperature)
 
+    def test_gemini_nano_banana_3_omits_max_output_tokens(self):
+        """Nano Banana 3 answers 400 INVALID_ARGUMENT ("max_output_tokens is
+        not supported for this model") when the cap is sent, so it is left out;
+        every other Gemini model still gets it."""
+        msgs = [{"role": "user", "content": "draw a cat"}]
+        _, config = build_google_request(
+            msgs, self._opts("gemini-nano-banana-3", messages=msgs, max_tokens=1024)
+        )
+        self.assertIsNone(config.max_output_tokens)
+
+        _, config = build_google_request(
+            msgs, self._opts("gemini-nano-banana-2.1", messages=msgs, max_tokens=1024)
+        )
+        self.assertEqual(config.max_output_tokens, 1024)
+
     def test_gemini_3_plus_tool_replay_injects_skip_thought_signature_and_groups_tools(
         self,
     ):

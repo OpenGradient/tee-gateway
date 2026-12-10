@@ -73,6 +73,10 @@ class ModelConfig:
     # Astra on). Set False on those; the backend then omits the field entirely
     # instead of sending a value.
     supports_temperature: bool = True
+    # Some models reject an output-token cap outright (Gemini Nano Banana 3
+    # returns 400 "max_output_tokens is not supported for this model"). Set
+    # False on those; the backend then omits the field instead of sending it.
+    supports_max_tokens: bool = True
     # Optional attachment capability gates (``None`` fails open so the provider
     # decides; ``False`` rejects unsupported attachments with HTTP 400 upfront).
     supports_image_inputs: Optional[bool] = None
@@ -963,6 +967,8 @@ class SupportedModel(Enum):
         input_price_usd=Decimal("0.0000015"),
         output_price_usd=Decimal("0.0000075"),
         supports_temperature=False,
+        # Rejects max_output_tokens with 400 INVALID_ARGUMENT, so it is omitted.
+        supports_max_tokens=False,
         image_output=True,
         image_output_price_usd=Decimal("0.00003"),
         image_aspect_ratios=_GEMINI_IMAGE_ASPECT_RATIOS,

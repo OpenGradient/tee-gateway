@@ -478,6 +478,25 @@ def invoke(
             finish_reason=finish_reason,
         )
 
+    if provider == "x-ai":
+        # xAI is always called as a stream, also when the caller asked for a
+        # single response: the deltas are gathered into one result here.
+        # LangChain's ChatXAI did the same (``streaming=True``). A
+        # ``stream=False`` call holds the HTTP/2 connection silent for as long
+        # as Grok reasons, and when this adapter replaced LangChain on
+        # 2026-12-10, about 2% of non-streaming grok-4.3 requests started
+        # failing with ``APIConnectionError: Connection error.`` from xAI,
+        # with none in the 30 hours before.
+        return _collect_stream(
+            stream(
+                messages,
+                opts,
+                api_key=api_key,
+                base_url=base_url,
+                http_client=http_client,
+            )
+        )
+
     payload = build_chat_payload(messages, opts, stream=False)
     completion = client.chat.completions.create(**payload)
     choice = completion.choices[0]
@@ -506,6 +525,51 @@ def invoke(
         tool_calls=tool_calls,
         usage=usage,
         finish_reason=finish_reason,
+    )
+
+
+def _collect_stream(chunks: Iterator[StreamChunk]) -> ChatResult:
+    """Gather a provider stream into the result a non-streaming call returns.
+
+    Text is concatenated; tool-call fragments are joined per ``index`` (the
+    first fragment carries the id and name, later ones append arguments);
+    usage is the last snapshot, as in the streaming controller.
+    """
+    text_parts: list[str] = []
+    calls: dict[int, dict[str, Any]] = {}
+    usage: Optional[dict[str, Any]] = None
+    finish_reason: Optional[str] = None
+    for chunk in chunks:
+        if chunk.text:
+            text_parts.append(chunk.text)
+        for delta in chunk.tool_call_deltas:
+            call = calls.setdefault(
+                delta.get("index", 0),
+                {
+                    "id": "",
+                    "type": "function",
+                    "function": {"name": "", "arguments": ""},
+                },
+            )
+            if delta.get("id"):
+                call["id"] = delta["id"]
+            if delta.get("name"):
+                call["function"]["name"] = delta["name"]
+            if delta.get("arguments"):
+                call["function"]["arguments"] += delta["arguments"]
+        if chunk.usage is not None:
+            usage = chunk.usage
+        if chunk.finish_reason:
+            finish_reason = chunk.finish_reason
+    tool_calls = [calls[index] for index in sorted(calls)]
+    for call in tool_calls:
+        if not call["function"]["arguments"]:
+            call["function"]["arguments"] = "{}"
+    return ChatResult(
+        content="".join(text_parts),
+        tool_calls=tool_calls,
+        usage=usage,
+        finish_reason="tool_calls" if tool_calls else (finish_reason or "stop"),
     )
 
 

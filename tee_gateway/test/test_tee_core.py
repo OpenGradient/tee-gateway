@@ -38,6 +38,7 @@ from tee_gateway.model_registry import SupportedModel, get_model_config, get_rat
 from tee_gateway.providers.anthropic_provider import (
     build_anthropic_payload,
     extract_anthropic_usage,
+    stream as stream_anthropic,
 )
 from tee_gateway.providers.google_provider import (
     build_google_request,
@@ -1277,6 +1278,119 @@ class TestTemperatureOmission(unittest.TestCase):
         for msg in stripped_payload["messages"]:
             for block in msg["content"]:
                 self.assertNotIn("cache_control", block)
+
+    def test_anthropic_stream_merges_cache_usage_across_message_start_and_delta(self):
+        """Anthropic streaming reports input + cache counts on message_start
+        and final output_tokens on message_delta (where input/cache fields are
+        omitted/None). stream_anthropic must preserve the initial cache counts."""
+        from types import SimpleNamespace
+
+        events = [
+            SimpleNamespace(
+                type="message_start",
+                message=SimpleNamespace(
+                    usage={
+                        "input_tokens": 100,
+                        "cache_read_input_tokens": 2000,
+                        "cache_creation_input_tokens": 500,
+                        "output_tokens": 1,
+                    }
+                ),
+            ),
+            SimpleNamespace(
+                type="content_block_delta",
+                delta=SimpleNamespace(type="text_delta", text="OK"),
+            ),
+            SimpleNamespace(
+                type="message_delta",
+                usage={"output_tokens": 15},
+                delta=SimpleNamespace(stop_reason="end_turn"),
+            ),
+        ]
+        fake_client = mock.MagicMock()
+        fake_client.messages.create.return_value = iter(events)
+
+        msgs = [{"role": "user", "content": "hi"}]
+        opts = self._opts("claude-sonnet-5-5", messages=msgs, enable_prompt_cache=True)
+        with mock.patch(
+            "tee_gateway.providers.anthropic_provider._make_client",
+            return_value=fake_client,
+        ):
+            chunks = list(
+                stream_anthropic(
+                    msgs, opts, api_key="sk-ant-test", http_client=mock.MagicMock()
+                )
+            )
+
+        usage_chunks = [c.usage for c in chunks if c.usage is not None]
+        self.assertEqual(len(usage_chunks), 2)
+        self.assertEqual(
+            usage_chunks[-1],
+            {
+                "prompt_tokens": 2600,
+                "completion_tokens": 15,
+                "total_tokens": 2615,
+                "reasoning_tokens": 0,
+                "cache_read_tokens": 2000,
+                "cache_write_tokens": 500,
+            },
+        )
+
+    def test_anthropic_stream_preserves_nested_cache_creation_across_delta(self):
+        """If message_start reports cache writes only under nested
+        cache_creation.ephemeral_5m_input_tokens, message_delta must still
+        preserve cache_write_tokens in the final usage snapshot."""
+        from types import SimpleNamespace
+
+        events = [
+            SimpleNamespace(
+                type="message_start",
+                message=SimpleNamespace(
+                    usage={
+                        "input_tokens": 100,
+                        "cache_read_input_tokens": 0,
+                        "cache_creation_input_tokens": 0,
+                        "cache_creation": {
+                            "ephemeral_5m_input_tokens": 1800,
+                            "ephemeral_1h_input_tokens": 0,
+                        },
+                        "output_tokens": 1,
+                    }
+                ),
+            ),
+            SimpleNamespace(
+                type="message_delta",
+                usage={"output_tokens": 12},
+                delta=SimpleNamespace(stop_reason="end_turn"),
+            ),
+        ]
+        fake_client = mock.MagicMock()
+        fake_client.messages.create.return_value = iter(events)
+
+        msgs = [{"role": "user", "content": "hi"}]
+        opts = self._opts("claude-sonnet-5-5", messages=msgs, enable_prompt_cache=True)
+        with mock.patch(
+            "tee_gateway.providers.anthropic_provider._make_client",
+            return_value=fake_client,
+        ):
+            chunks = list(
+                stream_anthropic(
+                    msgs, opts, api_key="sk-ant-test", http_client=mock.MagicMock()
+                )
+            )
+
+        usage_chunks = [c.usage for c in chunks if c.usage is not None]
+        self.assertEqual(
+            usage_chunks[-1],
+            {
+                "prompt_tokens": 1900,
+                "completion_tokens": 12,
+                "total_tokens": 1912,
+                "reasoning_tokens": 0,
+                "cache_read_tokens": 0,
+                "cache_write_tokens": 1800,
+            },
+        )
 
     def test_gemini_4_argon_omits_temperature(self):
         msgs = [{"role": "user", "content": "hi"}]

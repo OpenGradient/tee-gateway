@@ -620,11 +620,37 @@ class TestLiveProviderUsageBilling(unittest.TestCase):
                             f"provider_cost_usd={provider_usd} vs registry={registry_est.cost_usd} ({usage})",
                         )
 
+    def _build_cacheable_prefix(self) -> str:
+        """Build a fresh ~3,200-token deterministic prefix safely above
+        Anthropic (2,048), OpenAI (1,024), xAI, and Gemini implicit caching
+        minimum thresholds."""
+        nonce = uuid.uuid4().hex
+        return (
+            f"Reference dossier nonce {nonce}. Keep replies to one word.\n"
+            + "\n".join(
+                f"Entry {i:03d}: Synthetic calibration record {nonce}-{i} "
+                f"documenting deterministic enclave benchmark parameter alpha-{i}."
+                for i in range(240)
+            )
+        )
+
+    def _run_chat_turn(
+        self, req: CreateChatCompletionRequest, *, stream: bool
+    ) -> tuple[dict[str, Any], str]:
+        with patch.object(chat_controller, "get_tee_keys", return_value=self.tee_keys):
+            if stream:
+                resp = chat_controller._create_streaming_response(req)
+                events = _stream_events(resp)
+                return events[-1], _collect_stream_text(events)
+            result = chat_controller._create_non_streaming_response(req)
+            self.assertIsInstance(result, dict, result)
+            return result, result["choices"][0]["message"]["content"]
+
     def test_prompt_caching_hits_and_reduces_cost(self) -> None:
         """Two consecutive turns with a shared >2,000-token prefix must hit the
         prompt cache on turn 2 and bill strictly less than uncached token math
         on both Anthropic (5m automatic cache) and xAI (conversation_cache_key
-        + cost_in_usd_ticks)."""
+        + cost_in_usd_ticks), in both non-streaming and streaming modes."""
         all_cache_cases = (
             ("anthropic", "claude-sonnet-5-5", "ANTHROPIC_API_KEY"),
             ("x-ai", "grok-4.3", "XAI_API_KEY"),
@@ -632,103 +658,190 @@ class TestLiveProviderUsageBilling(unittest.TestCase):
         cache_cases = [c for c in all_cache_cases if _has_key(c[2])]
         if not cache_cases:
             self.skipTest("Neither ANTHROPIC_API_KEY nor XAI_API_KEY is configured")
-        nonce = uuid.uuid4().hex
-        # ~3,000 tokens of deterministic text — safely above Anthropic Sonnet
-        # 5.5's and xAI's minimum cacheable prefix thresholds.
-        shared_prefix = (
-            f"Reference dossier nonce {nonce}. Keep replies to one word.\n"
-            + "\n".join(
-                f"Entry {i:03d}: Synthetic calibration record {nonce}-{i} "
-                f"documenting deterministic enclave benchmark parameter alpha-{i}."
-                for i in range(220)
-            )
-        )
 
         for provider, model, _secret in cache_cases:
-            with self.subTest(provider=provider, model=model):
-                turn1_messages: list[Any] = [
-                    ChatCompletionRequestSystemMessage(
-                        role="system", content=shared_prefix
-                    ),
-                    ChatCompletionRequestUserMessage(
-                        role="user", content="Reply with the single word: ALPHA"
-                    ),
-                ]
-                turn1_req = CreateChatCompletionRequest(
-                    model=model,
-                    messages=turn1_messages,
-                    max_tokens=64,
-                    temperature=0,
-                    stream=False,
-                )
-                with patch.object(
-                    chat_controller, "get_tee_keys", return_value=self.tee_keys
-                ):
-                    turn1 = chat_controller._create_non_streaming_response(turn1_req)
+            for stream in (False, True):
+                with self.subTest(provider=provider, model=model, stream=stream):
+                    # Fresh prefix per (provider, stream) so turn 1 always tests
+                    # a real cache write rather than hitting the prior mode's cache.
+                    shared_prefix = self._build_cacheable_prefix()
+                    turn1_messages: list[Any] = [
+                        ChatCompletionRequestSystemMessage(
+                            role="system", content=shared_prefix
+                        ),
+                        ChatCompletionRequestUserMessage(
+                            role="user", content="Reply with the single word: ALPHA"
+                        ),
+                    ]
+                    turn1_req = CreateChatCompletionRequest(
+                        model=model,
+                        messages=turn1_messages,
+                        max_tokens=128,
+                        temperature=0,
+                        stream=stream,
+                    )
+                    turn1, turn1_reply = self._run_chat_turn(turn1_req, stream=stream)
 
-                self.assertIsInstance(turn1, dict, turn1)
-                self.assertNotIn("error", turn1)
-                _assert_usage_and_cost(self, turn1, model)
-                turn1_reply = turn1["choices"][0]["message"]["content"]
-                self.assertTrue(turn1_reply)
-                if provider == "anthropic":
-                    t1_details = turn1["usage"].get("prompt_tokens_details") or {}
+                    self.assertNotIn("error", turn1)
+                    _assert_usage_and_cost(self, turn1, model)
+                    self.assertTrue(turn1_reply)
+                    if provider == "anthropic":
+                        t1_details = turn1["usage"].get("prompt_tokens_details") or {}
+                        self.assertGreater(
+                            int(t1_details.get("cache_write_tokens") or 0),
+                            0,
+                            f"Expected Anthropic turn 1 (stream={stream}) cache write: {turn1['usage']}",
+                        )
+
+                    time.sleep(0.5)
+
+                    turn2_messages: list[Any] = [
+                        *turn1_messages,
+                        ChatCompletionRequestAssistantMessage(
+                            role="assistant", content=turn1_reply
+                        ),
+                        ChatCompletionRequestUserMessage(
+                            role="user", content="Reply with the single word: BETA"
+                        ),
+                    ]
+                    turn2_req = CreateChatCompletionRequest(
+                        model=model,
+                        messages=turn2_messages,
+                        max_tokens=128,
+                        temperature=0,
+                        stream=stream,
+                    )
+                    turn2, turn2_reply = self._run_chat_turn(turn2_req, stream=stream)
+
+                    self.assertNotIn("error", turn2)
+                    self.assertTrue(turn2_reply)
+                    _assert_usage_and_cost(self, turn2, model)
+
+                    t2_usage = turn2["usage"]
+                    t2_details = t2_usage.get("prompt_tokens_details") or {}
+                    cached_tokens = int(t2_details.get("cached_tokens") or 0)
                     self.assertGreater(
-                        int(t1_details.get("cache_write_tokens") or 0),
+                        cached_tokens,
                         0,
-                        f"Expected Anthropic turn 1 cache write: {turn1['usage']}",
+                        f"Expected {provider} (stream={stream}) turn 2 cache hit: {t2_usage}",
                     )
 
-                time.sleep(0.5)
+                    # Turn 2's billed USD must be strictly lower than full uncached
+                    # input+output pricing, proving the cache discount flows all the
+                    # way into opengradient.cost_usd and OHTTP billing projection.
+                    cfg = get_model_config(model)
+                    uncached_usd = (
+                        Decimal(t2_usage["prompt_tokens"]) * cfg.input_price_usd
+                        + Decimal(t2_usage["completion_tokens"]) * cfg.output_price_usd
+                    )
+                    settled_usd = Decimal(turn2["opengradient"]["cost_usd"])
+                    self.assertLess(
+                        settled_usd,
+                        uncached_usd,
+                        f"Expected cached cost {settled_usd} < uncached {uncached_usd} ({t2_usage})",
+                    )
 
-                turn2_messages: list[Any] = [
-                    *turn1_messages,
-                    ChatCompletionRequestAssistantMessage(
-                        role="assistant", content=turn1_reply
-                    ),
-                    ChatCompletionRequestUserMessage(
-                        role="user", content="Reply with the single word: BETA"
-                    ),
-                ]
-                turn2_req = CreateChatCompletionRequest(
-                    model=model,
-                    messages=turn2_messages,
-                    max_tokens=64,
-                    temperature=0,
-                    stream=False,
-                )
-                with patch.object(
-                    chat_controller, "get_tee_keys", return_value=self.tee_keys
-                ):
-                    turn2 = chat_controller._create_non_streaming_response(turn2_req)
+                    if stream:
+                        billing_frame = ohttp_controller._build_billing_frame(turn2)
+                        magic = ohttp_controller.OHTTP_BILLING_FRAME_MAGIC
+                        self.assertTrue(billing_frame.startswith(magic))
+                        frame_len = int.from_bytes(
+                            billing_frame[len(magic) : len(magic) + 4], "big"
+                        )
+                        frame_payload = json.loads(
+                            billing_frame[
+                                len(magic) + 4 : len(magic) + 4 + frame_len
+                            ].decode("utf-8")
+                        )
+                        self.assertEqual(
+                            frame_payload["cost_usd"],
+                            turn2["opengradient"]["cost_usd"],
+                        )
+                    else:
+                        _assert_cost_headers(self, turn2)
 
-                self.assertIsInstance(turn2, dict, turn2)
-                self.assertNotIn("error", turn2)
-                _assert_usage_and_cost(self, turn2, model)
+    def test_prompt_cache_read_reporting_openai_and_google(self) -> None:
+        """Verify OpenAI (prompt_tokens_details.cached_tokens) and Google Gemini
+        (cached_content_token_count) report positive cached_tokens on repeated
+        >2,000-token prefixes in both non-streaming and streaming modes."""
+        all_cases = (
+            ("openai", "gpt-6-luna", "OPENAI_API_KEY"),
+            ("google", "gemini-3.5-flash-lite", "GOOGLE_API_KEY"),
+        )
+        cases = [c for c in all_cases if _has_key(c[2])]
+        if not cases:
+            self.skipTest("Neither OPENAI_API_KEY nor GOOGLE_API_KEY is configured")
 
-                t2_usage = turn2["usage"]
-                t2_details = t2_usage.get("prompt_tokens_details") or {}
-                cached_tokens = int(t2_details.get("cached_tokens") or 0)
-                self.assertGreater(
-                    cached_tokens,
-                    0,
-                    f"Expected {provider} turn 2 cache hit: {t2_usage}",
-                )
+        for provider, model, _secret in cases:
+            for stream in (False, True):
+                with self.subTest(provider=provider, model=model, stream=stream):
+                    shared_prefix = self._build_cacheable_prefix()
+                    history: list[Any] = [
+                        ChatCompletionRequestSystemMessage(
+                            role="system", content=shared_prefix
+                        ),
+                        ChatCompletionRequestUserMessage(
+                            role="user", content="Reply with the single word: ALPHA"
+                        ),
+                    ]
+                    t1_req = CreateChatCompletionRequest(
+                        model=model,
+                        messages=list(history),
+                        max_tokens=512,
+                        temperature=0,
+                        stream=stream,
+                    )
+                    t1, t1_reply = self._run_chat_turn(t1_req, stream=stream)
+                    self.assertNotIn("error", t1)
+                    self.assertTrue(t1_reply)
+                    _assert_usage_and_cost(self, t1, model)
 
-                # Turn 2's billed USD must be strictly lower than full uncached
-                # input+output pricing, proving the cache discount flows all the
-                # way into opengradient.cost_usd.
-                cfg = get_model_config(model)
-                uncached_usd = (
-                    Decimal(t2_usage["prompt_tokens"]) * cfg.input_price_usd
-                    + Decimal(t2_usage["completion_tokens"]) * cfg.output_price_usd
-                )
-                settled_usd = Decimal(turn2["opengradient"]["cost_usd"])
-                self.assertLess(
-                    settled_usd,
-                    uncached_usd,
-                    f"Expected cached cost {settled_usd} < uncached {uncached_usd} ({t2_usage})",
-                )
+                    history.append(
+                        ChatCompletionRequestAssistantMessage(
+                            role="assistant", content=t1_reply
+                        )
+                    )
+
+                    # Implicit prefix caches on OpenAI/Gemini can occasionally
+                    # miss on the very first follow-up while propagating; allow
+                    # one extra turn with the same prefix before failing.
+                    cached_tokens = 0
+                    last_usage: dict[str, Any] = {}
+                    for word in ("BETA", "GAMMA"):
+                        time.sleep(1.0)
+                        history.append(
+                            ChatCompletionRequestUserMessage(
+                                role="user",
+                                content=f"Reply with the single word: {word}",
+                            )
+                        )
+                        req = CreateChatCompletionRequest(
+                            model=model,
+                            messages=list(history),
+                            max_tokens=512,
+                            temperature=0,
+                            stream=stream,
+                        )
+                        resp, reply = self._run_chat_turn(req, stream=stream)
+                        self.assertNotIn("error", resp)
+                        self.assertTrue(reply)
+                        _assert_usage_and_cost(self, resp, model)
+                        last_usage = resp["usage"]
+                        details = last_usage.get("prompt_tokens_details") or {}
+                        cached_tokens = int(details.get("cached_tokens") or 0)
+                        if cached_tokens > 0:
+                            break
+                        history.append(
+                            ChatCompletionRequestAssistantMessage(
+                                role="assistant", content=reply
+                            )
+                        )
+
+                    self.assertGreater(
+                        cached_tokens,
+                        0,
+                        f"Expected {provider}/{model} (stream={stream}) cached_tokens > 0: {last_usage}",
+                    )
 
     def test_vision_image_input_understanding(self) -> None:
         """Send a generated solid-red PNG via image_url and verify each vision

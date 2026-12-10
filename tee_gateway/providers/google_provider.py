@@ -164,8 +164,43 @@ def _convert_content_to_parts(content: Any) -> list[types.Part]:
     return [types.Part.from_text(text=text)] if text else []
 
 
+# Gemini 3+ enforces thought_signature validation on replayed functionCall
+# parts. Standard OpenAI-format clients (and cross-provider histories) do not
+# carry Gemini's encrypted thought_signature, so Google documents this bypass
+# sentinel for the first unsigned functionCall part of each model turn.
+_SKIP_THOUGHT_SIGNATURE = b"skip_thought_signature_validator"
+
+
+def _requires_thought_signature(api_name: str) -> bool:
+    lower = (api_name or "").strip().lower()
+    return not lower.startswith(("gemini-1.", "gemini-2."))
+
+
+def _extract_tool_call_thought_signature(tc: dict[str, Any]) -> Optional[bytes]:
+    """Return a caller-supplied thought_signature bytes value if present."""
+    raw: Any = tc.get("thought_signature") or tc.get("thoughtSignature")
+    if raw is None:
+        extra = tc.get("extra_content")
+        if isinstance(extra, dict):
+            google_extra = extra.get("google")
+            if isinstance(google_extra, dict):
+                raw = google_extra.get("thought_signature") or google_extra.get(
+                    "thoughtSignature"
+                )
+    if isinstance(raw, bytes):
+        return raw if raw else None
+    if isinstance(raw, str) and raw:
+        try:
+            return base64.b64decode(raw, validate=True)
+        except Exception:
+            return raw.encode("utf-8")
+    return None
+
+
 def _format_google_contents(
     messages: list[dict[str, Any]],
+    *,
+    inject_skip_thought_signature: bool = False,
 ) -> tuple[Optional[types.Content], list[types.Content]]:
     system_parts: list[types.Part] = []
     contents: list[types.Content] = []
@@ -182,7 +217,7 @@ def _format_google_contents(
 
         if role == "assistant":
             parts = _convert_content_to_parts(content)
-            for tc in msg.get("tool_calls") or []:
+            for idx, tc in enumerate(msg.get("tool_calls") or []):
                 func = tc.get("function") or {}
                 name = func.get("name") or ""
                 tc_id = tc.get("id") or ""
@@ -198,13 +233,17 @@ def _format_google_contents(
                     parsed_args = raw_args
                 else:
                     parsed_args = {}
-                parts.append(
-                    types.Part(
-                        function_call=types.FunctionCall(
-                            id=tc_id or None, name=name, args=parsed_args
-                        )
+                sig = _extract_tool_call_thought_signature(tc)
+                if sig is None and inject_skip_thought_signature and idx == 0:
+                    sig = _SKIP_THOUGHT_SIGNATURE
+                part_kwargs: dict[str, Any] = {
+                    "function_call": types.FunctionCall(
+                        id=tc_id or None, name=name, args=parsed_args
                     )
-                )
+                }
+                if sig is not None:
+                    part_kwargs["thought_signature"] = sig
+                parts.append(types.Part(**part_kwargs))
             if parts:
                 contents.append(types.Content(role="model", parts=parts))
             continue
@@ -228,7 +267,17 @@ def _format_google_contents(
                     id=tc_id or None, name=name, response=resp_obj
                 )
             )
-            contents.append(types.Content(role="user", parts=[part]))
+            # Parallel tool calls must return all functionResponse parts inside
+            # a single user Content turn rather than separate user turns.
+            if (
+                contents
+                and contents[-1].role == "user"
+                and contents[-1].parts
+                and all(p.function_response is not None for p in contents[-1].parts)
+            ):
+                contents[-1].parts.append(part)
+            else:
+                contents.append(types.Content(role="user", parts=[part]))
             continue
 
         # user
@@ -262,7 +311,10 @@ def build_google_request(
 ) -> tuple[list[types.Content], types.GenerateContentConfig]:
     """Build ``(contents, config)`` for ``client.models.generate_content(...)``."""
     cfg = opts.cfg
-    system_instruction, contents = _format_google_contents(messages)
+    system_instruction, contents = _format_google_contents(
+        messages,
+        inject_skip_thought_signature=_requires_thought_signature(cfg.api_name),
+    )
 
     config_kwargs: dict[str, Any] = {
         "max_output_tokens": opts.max_tokens,

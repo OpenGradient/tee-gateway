@@ -32,6 +32,7 @@ from tee_gateway.llm_backend import (
     extract_usage,
     openai_usage,
     non_streaming_invoke_kwargs,
+    prompt_cache_kwargs,
     validate_attachments,
     validate_reasoning_effort,
     AttachmentValidationError,
@@ -362,7 +363,9 @@ def _create_non_streaming_response(
             response = _invoke_anthropic_structured(model, rf_dict, langchain_messages)
         else:
             response = model.invoke(
-                langchain_messages, **non_streaming_invoke_kwargs(provider)
+                langchain_messages,
+                **non_streaming_invoke_kwargs(provider),
+                **prompt_cache_kwargs(provider, langchain_messages),
             )
 
         # Normalize content (Gemini may return a list of content parts, and
@@ -680,7 +683,10 @@ def _create_streaming_response(
                     # Terminal usage needs no per-call opt-in: every provider
                     # is constructed with stream_usage=True (see
                     # get_chat_model_cached).
-                    chunks_iter = model.stream(langchain_messages)  # type: ignore[assignment]
+                    chunks_iter = model.stream(  # type: ignore[assignment]
+                        langchain_messages,
+                        **prompt_cache_kwargs(provider, langchain_messages),
+                    )
 
                 for chunk in chunks_iter:
                     # --- Text content ---

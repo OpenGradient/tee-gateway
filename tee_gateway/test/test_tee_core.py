@@ -1110,6 +1110,30 @@ class TestTemperatureOmission(unittest.TestCase):
         model = get_chat_model_cached("claude-opus-5", 0.0, 1024)
         self.assertIsNone(model.temperature)
 
+    def test_xai_requests_carry_a_conversation_cache_key(self):
+        """xAI caches per server: every turn of a conversation sends the same
+        prompt_cache_key so it reaches the server holding its cache."""
+        from tee_gateway.llm_backend import prompt_cache_kwargs
+
+        opening = [SystemMessage(content="sys"), HumanMessage(content="hello")]
+        later_turn = opening + [
+            AIMessage(content="hi there"),
+            HumanMessage(content="tell me more"),
+        ]
+        first = prompt_cache_kwargs("x-ai", opening)
+        self.assertEqual(first, prompt_cache_kwargs("x-ai", later_turn))
+        self.assertNotEqual(
+            first,
+            prompt_cache_kwargs(
+                "x-ai", [SystemMessage(content="sys"), HumanMessage(content="bye")]
+            ),
+        )
+        self.assertEqual(prompt_cache_kwargs("openai", opening), {})
+
+        model = get_chat_model_cached("grok-4.7", 0.0, 1024)
+        payload = model._get_request_payload(opening, **first)
+        self.assertEqual(payload["prompt_cache_key"], first["prompt_cache_key"])
+
     def test_anthropic_requests_automatic_prompt_caching(self):
         """Anthropic caches only on request: every Claude request carries the
         top-level cache_control, so the next turn reads its history from the

@@ -257,9 +257,13 @@ does:
 - Responses carry the counts as `usage.prompt_tokens_details`
   (`cached_tokens`, plus `cache_write_tokens` when nonzero), present only
   when the provider cached something.
-- Cache prices are registered for the Claude models and the OpenRouter
-  models. OpenAI, Gemini, xAI and ByteDance report cached tokens too, but
-  have no cache price yet, so their hits still bill at the input rate.
+- Cache prices are registered for the Claude, xAI and OpenRouter models.
+  OpenAI, Gemini and ByteDance report cached tokens too, but have no cache
+  price yet, so their hits still bill at the input rate.
+- xAI caches automatically but per server, so every xAI request sends a
+  `prompt_cache_key` (`prompt_cache_kwargs`): a hash of the conversation's
+  opening messages, the same on every turn, which routes a conversation's
+  turns to the server holding its cache.
 - Anthropic caches only on request, so every Claude request sends the
   top-level `cache_control` (`ANTHROPIC_CACHE_CONTROL`, 5-minute TTL): a
   conversation's next turn reads its history at the cache-hit rate.

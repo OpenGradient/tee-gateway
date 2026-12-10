@@ -6,6 +6,7 @@ and shared HTTP clients. Replaces src/server.py as the direct LLM backend
 called from the Flask/connexion controllers.
 """
 
+import hashlib
 import json
 import logging
 from collections.abc import Mapping
@@ -260,6 +261,44 @@ def get_provider_from_model(model: str) -> str:
 # chunk and the output quadratically, so their usage is taken from the latest
 # chunk instead.
 CUMULATIVE_USAGE_PROVIDERS = frozenset({"x-ai", "refuseless"})
+
+
+# Providers that route a request to a cache server by a client-supplied key.
+# xAI caches automatically, but per server: without ``prompt_cache_key``
+# consecutive turns of a conversation can land on different servers and miss
+# the cache (docs.x.ai, Prompt caching > Maximizing cache hits).
+PROMPT_CACHE_KEY_PROVIDERS = frozenset({"x-ai"})
+
+
+def conversation_cache_key(messages: list) -> str:
+    """A key that is the same on every turn of one conversation.
+
+    The gateway sees no conversation id, so the key is a hash of the
+    conversation's opening: every message up to and including the first user
+    message. A later turn appends to the history and never changes that part,
+    so it hashes the same; a different conversation almost always differs
+    there. Two conversations that do open identically share a key, which only
+    routes them to the same cache server — the cache still matches on content.
+    The provider already receives these messages, so the hash discloses
+    nothing new.
+    """
+    digest = hashlib.sha256()
+    for message in messages:
+        digest.update(
+            json.dumps(
+                [message.type, message.content], sort_keys=True, default=str
+            ).encode()
+        )
+        if message.type == "human":
+            break
+    return digest.hexdigest()[:32]
+
+
+def prompt_cache_kwargs(provider: str, messages: list) -> Dict[str, Any]:
+    """Per-request kwargs that keep a conversation on its provider cache."""
+    if provider not in PROMPT_CACHE_KEY_PROVIDERS:
+        return {}
+    return {"prompt_cache_key": conversation_cache_key(messages)}
 
 
 def non_streaming_invoke_kwargs(provider: str) -> Dict[str, Any]:

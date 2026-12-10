@@ -1699,6 +1699,26 @@ class TestPromptCacheBilling(unittest.TestCase):
         # 1,000 * $0.75/M
         self.assertEqual(_calc_cached_usd("aion-3.5", usage), Decimal("0.00075"))
 
+    def test_grok_cache_hit_billed_at_cached_input_rate(self):
+        # Grok 4.7: 2,000 uncached at $2/M, 8,000 cached at $0.50/M,
+        # 500 out at $6/M = 0.004 + 0.004 + 0.003 = 0.011 USD
+        usage = {
+            "prompt_tokens": 10000,
+            "completion_tokens": 500,
+            "cache_read_tokens": 8000,
+        }
+        self.assertEqual(_calc_cached_usd("grok-4.7", usage), Decimal("0.011"))
+
+    def test_retired_grok_slugs_cache_at_grok_4_3_rate(self):
+        """xAI bills every retired slug at grok-4.3's rates, cached input too."""
+        grok_4_3 = get_model_config("grok-4.3")
+        for name in ("grok-4", "grok-4-fast", "grok-code-fast-1", "grok-3"):
+            with self.subTest(model=name):
+                self.assertEqual(
+                    get_model_config(name).cache_read_price_usd,
+                    grok_4_3.cache_read_price_usd,
+                )
+
     def test_cache_prices_are_plausible(self):
         """A cache read is cheaper than input and than a cache write, and no
         cache price is per MTok. Catches a price entered in the wrong unit

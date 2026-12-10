@@ -202,9 +202,10 @@ class ModelConfig:
 WEB_SEARCH_PRICE_USD: Decimal = Decimal("0.015")
 
 # What xAI charges for any slug it retired on 2026-05-15: every such request is
-# redirected to a live model and billed at grok-4.3's rate ($1.25 in / $2.50 out
-# per MTok), whatever name was sent.
+# redirected to a live model and billed at grok-4.3's rate ($1.25 in, $0.20
+# cached in, $2.50 out per MTok), whatever name was sent.
 _XAI_RETIRED_INPUT_USD: Decimal = Decimal("0.00000125")
+_XAI_RETIRED_CACHE_READ_USD: Decimal = Decimal("0.0000002")
 _XAI_RETIRED_OUTPUT_USD: Decimal = Decimal("0.0000025")
 
 # ByteDance ModelArk image *deployment* endpoints (api_name "ep-…", e.g. Seedance
@@ -1041,6 +1042,10 @@ class SupportedModel(Enum):
     )
 
     # ── xAI Grok ────────────────────────────────────────────────────────
+    # Cache-read prices are the "Cached input" column of docs.x.ai/docs/models
+    # (< 200k prompt tokens, the tier these input rates are). xAI caches
+    # automatically; the backend sends a per-conversation prompt_cache_key so
+    # a conversation's turns reach the server holding its cache.
     # Grok 4.7 — xAI's newest flagship (released 2026-09-21), a larger base
     # model (2.1T params, up from 4.6's 1.5T per xAI's announcement) at the
     # same $2/$6 per MTok sticker and 500K context as Grok 4.6. xAI's own
@@ -1053,24 +1058,28 @@ class SupportedModel(Enum):
         api_name="grok-4.7",
         input_price_usd=Decimal("0.000002"),
         output_price_usd=Decimal("0.000006"),
+        cache_read_price_usd=Decimal("0.0000005"),
     )
     GROK_4_6 = ModelConfig(
         provider="x-ai",
         api_name="grok-4.6",
         input_price_usd=Decimal("0.000002"),
         output_price_usd=Decimal("0.000006"),
+        cache_read_price_usd=Decimal("0.0000005"),
     )
     GROK_4_5 = ModelConfig(
         provider="x-ai",
         api_name="grok-4.5",
         input_price_usd=Decimal("0.000002"),
         output_price_usd=Decimal("0.000006"),
+        cache_read_price_usd=Decimal("0.0000003"),
     )
     GROK_4_3 = ModelConfig(
         provider="x-ai",
         api_name="grok-4.3",
         input_price_usd=Decimal("0.00000125"),
         output_price_usd=Decimal("0.0000025"),
+        cache_read_price_usd=Decimal("0.0000002"),
     )
     # ── xAI models retired on 2026-05-15 ────────────────────────────────
     # xAI retired these slugs (docs.x.ai/developers/migration/may-15-retirement)
@@ -1088,6 +1097,7 @@ class SupportedModel(Enum):
         api_name="grok-4",
         input_price_usd=_XAI_RETIRED_INPUT_USD,
         output_price_usd=_XAI_RETIRED_OUTPUT_USD,
+        cache_read_price_usd=_XAI_RETIRED_CACHE_READ_USD,
     )
     # -> grok-4.3 (low reasoning effort)
     GROK_4_FAST = ModelConfig(
@@ -1095,6 +1105,7 @@ class SupportedModel(Enum):
         api_name="grok-4-fast",
         input_price_usd=_XAI_RETIRED_INPUT_USD,
         output_price_usd=_XAI_RETIRED_OUTPUT_USD,
+        cache_read_price_usd=_XAI_RETIRED_CACHE_READ_USD,
     )
     # -> grok-4.3 (low reasoning effort)
     GROK_4_1_FAST = ModelConfig(
@@ -1102,6 +1113,7 @@ class SupportedModel(Enum):
         api_name="grok-4-1-fast",
         input_price_usd=_XAI_RETIRED_INPUT_USD,
         output_price_usd=_XAI_RETIRED_OUTPUT_USD,
+        cache_read_price_usd=_XAI_RETIRED_CACHE_READ_USD,
     )
     # -> grok-4.3 (reasoning effort "none")
     GROK_4_1_FAST_NON_REASONING = ModelConfig(
@@ -1109,18 +1121,21 @@ class SupportedModel(Enum):
         api_name="grok-4-1-fast-non-reasoning",
         input_price_usd=_XAI_RETIRED_INPUT_USD,
         output_price_usd=_XAI_RETIRED_OUTPUT_USD,
+        cache_read_price_usd=_XAI_RETIRED_CACHE_READ_USD,
     )
     GROK_4_20_REASONING = ModelConfig(
         provider="x-ai",
         api_name="grok-4.20-reasoning",
         input_price_usd=Decimal("0.000002"),
         output_price_usd=Decimal("0.000006"),
+        cache_read_price_usd=Decimal("0.0000002"),
     )
     GROK_4_20_NON_REASONING = ModelConfig(
         provider="x-ai",
         api_name="grok-4.20-non-reasoning",
         input_price_usd=Decimal("0.000002"),
         output_price_usd=Decimal("0.000006"),
+        cache_read_price_usd=Decimal("0.0000002"),
     )
     # Retired 2026-05-15 -> grok-build-0.1, billed at grok-4.3's rate. See the
     # retired-slug note above.
@@ -1129,6 +1144,7 @@ class SupportedModel(Enum):
         api_name="grok-code-fast-1",
         input_price_usd=_XAI_RETIRED_INPUT_USD,
         output_price_usd=_XAI_RETIRED_OUTPUT_USD,
+        cache_read_price_usd=_XAI_RETIRED_CACHE_READ_USD,
     )
     # Image generation via xAI's OpenAI-compatible /images/generations endpoint.
     # grok-2-image-1212 was retired in February 2026; grok-imagine-image is its
@@ -1650,12 +1666,14 @@ class SupportedModel(Enum):
         api_name="grok-3-mini",
         input_price_usd=_XAI_RETIRED_INPUT_USD,
         output_price_usd=_XAI_RETIRED_OUTPUT_USD,
+        cache_read_price_usd=_XAI_RETIRED_CACHE_READ_USD,
     )
     GROK_3 = ModelConfig(
         provider="x-ai",
         api_name="grok-3-latest",
         input_price_usd=_XAI_RETIRED_INPUT_USD,
         output_price_usd=_XAI_RETIRED_OUTPUT_USD,
+        cache_read_price_usd=_XAI_RETIRED_CACHE_READ_USD,
     )
 
 

@@ -56,7 +56,7 @@ class _ProviderCase:
 
 
 PROVIDER_SMOKE_MODELS = (
-    _ProviderCase("OpenAI", "gpt-4.1-nano", "OPENAI_API_KEY"),
+    _ProviderCase("OpenAI", "gpt-6-luna", "OPENAI_API_KEY"),
     _ProviderCase("Anthropic", "claude-haiku-4-5", "ANTHROPIC_API_KEY"),
     _ProviderCase("Google", "gemini-3.5-flash-lite", "GOOGLE_API_KEY"),
     _ProviderCase("xAI", "grok-4.3", "XAI_API_KEY"),
@@ -452,7 +452,7 @@ class TestLiveProviderUsageBilling(unittest.TestCase):
         match the local registry within a tight sanity band on pinned models."""
         all_cases = (
             ("x-ai", "grok-4.3", "XAI_API_KEY", True),
-            ("openrouter", "deepseek-v4-pro", "OPENROUTER_API_KEY", True),
+            ("openrouter", "ergo-1.0", "OPENROUTER_API_KEY", True),
             ("openrouter", "hy3", "OPENROUTER_API_KEY", False),
         )
         cases = [c for c in all_cases if _has_key(c[2])]

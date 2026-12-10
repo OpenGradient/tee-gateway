@@ -1326,7 +1326,7 @@ class TestLiveProviderUsageBilling(unittest.TestCase):
                             "messages": [
                                 {
                                     "role": "user",
-                                    "content": "Reply with exactly: OK",
+                                    "content": "What is 2 + 2? Reply with just the number.",
                                 }
                             ],
                             "max_tokens": 512,
@@ -1350,8 +1350,8 @@ class TestLiveProviderUsageBilling(unittest.TestCase):
 
                     self.assertNotIn("error", final)
                     self.assertIn(
-                        "ok",
-                        reply_text.lower(),
+                        "4",
+                        reply_text,
                         f"{model} (stream={stream}) unexpected reply: {reply_text!r}",
                     )
                     _assert_usage_and_cost(self, final, model)

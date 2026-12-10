@@ -49,6 +49,23 @@ class ModelConfig:
     api_name: str  # model name sent to provider API
     input_price_usd: Decimal  # USD per token
     output_price_usd: Decimal  # USD per token
+    # USD per input token served from the provider's prompt cache, and per
+    # input token written to it. Providers discount a cache hit (OpenRouter
+    # lists it as ``input_cache_read``) and some charge a premium to write
+    # (Anthropic: 1.25x input for the 5-minute cache). ``None`` bills those
+    # tokens at ``input_price_usd``, which is what the provider charges for
+    # them when it publishes no separate rate. Set only from the provider's
+    # published price: a cache-read rate below what the provider bills is
+    # under-billed on every cache hit.
+    cache_read_price_usd: Optional[Decimal] = None
+    cache_write_price_usd: Optional[Decimal] = None
+    # Inclusive prompt-token count (counting cached + uncached input) at which
+    # a provider's long-context tier kicks in, and the multiplier applied to
+    # all token rates (input, cache read/write, output) for that request.
+    # Example: xAI doubles all rates at >= 200_000 prompt tokens; Anthropic
+    # Claude Haiku 5.5 multiplies all rates by 5x above 100_000 (>= 100_001).
+    long_context_threshold: Optional[int] = None
+    long_context_multiplier: Optional[Decimal] = None
     force_temperature: Optional[float] = None
     thinking_budget: Optional[int] = None
     # Some models reject `temperature` outright — the API returns 400 if the
@@ -192,10 +209,17 @@ class ModelConfig:
 WEB_SEARCH_PRICE_USD: Decimal = Decimal("0.015")
 
 # What xAI charges for any slug it retired on 2026-05-15: every such request is
-# redirected to a live model and billed at grok-4.3's rate ($1.25 in / $2.50 out
-# per MTok), whatever name was sent.
+# redirected to a live model and billed at grok-4.3's rate ($1.25 in, $0.20
+# cached in, $2.50 out per MTok), whatever name was sent.
 _XAI_RETIRED_INPUT_USD: Decimal = Decimal("0.00000125")
+_XAI_RETIRED_CACHE_READ_USD: Decimal = Decimal("0.0000002")
 _XAI_RETIRED_OUTPUT_USD: Decimal = Decimal("0.0000025")
+
+# xAI doubles all token rates (input, cached input, output) once a request's
+# prompt reaches 200k tokens, counting cached tokens toward the threshold
+# (docs.x.ai/developers/pricing).
+_XAI_LONG_CONTEXT_THRESHOLD: int = 200_000
+_XAI_LONG_CONTEXT_MULTIPLIER: Decimal = Decimal("2")
 
 # ByteDance ModelArk image *deployment* endpoints (api_name "ep-…", e.g. Seedance
 # 4.5, Seedream 5.0 Lite) return the URL response format and require these extra
@@ -656,17 +680,26 @@ class SupportedModel(Enum):
     )
 
     # ── Anthropic ───────────────────────────────────────────────────────
+    # Cache prices are the "Cache hits and refreshes" and "5m cache writes"
+    # columns of platform.claude.com/docs/en/about-claude/pricing (0.1x input
+    # on most models, 0.05x on Opus/Sonnet 5.5, 0.025x on Fable 5.1/5.2;
+    # writes 1.25x). The backend asks for the default 5-minute cache, so the
+    # 1-hour write rate (2x) is never incurred.
     CLAUDE_SONNET_4_5 = ModelConfig(
         provider="anthropic",
         api_name="claude-sonnet-4-5",
         input_price_usd=Decimal("0.000003"),
         output_price_usd=Decimal("0.000015"),
+        cache_read_price_usd=Decimal("0.0000003"),
+        cache_write_price_usd=Decimal("0.00000375"),
     )
     CLAUDE_SONNET_4_6 = ModelConfig(
         provider="anthropic",
         api_name="claude-sonnet-4-6",
         input_price_usd=Decimal("0.000003"),
         output_price_usd=Decimal("0.000015"),
+        cache_read_price_usd=Decimal("0.0000003"),
+        cache_write_price_usd=Decimal("0.00000375"),
     )
     # Claude Sonnet 5.5 — the current Sonnet, released 2026-09-28 at $2/$10 per
     # MTok (below Sonnet 5's $3/$15). Adaptive thinking; setting temperature,
@@ -677,31 +710,40 @@ class SupportedModel(Enum):
         api_name="claude-sonnet-5-5",
         input_price_usd=Decimal("0.000002"),
         output_price_usd=Decimal("0.00001"),
+        cache_read_price_usd=Decimal("0.0000001"),
+        cache_write_price_usd=Decimal("0.0000025"),
         supports_temperature=False,
     )
     # Claude Sonnet 5 — near-Opus quality on coding/agentic work at Sonnet cost.
     # Adaptive-thinking-only; like Opus 4.7+ it rejects the `temperature` field
-    # (HTTP 400), so supports_temperature=False. Priced at the standard Sonnet
-    # sticker ($3/$15 per MTok; an intro rate applied through 2026-08-31).
+    # (HTTP 400), so supports_temperature=False. $2/$10 per MTok: announced as
+    # an introductory rate through 2026-08-31, it is now the standard price,
+    # and the scheduled rise to $3/$15 will not occur
+    # (platform.claude.com/docs/en/about-claude/pricing, footnote 3).
     CLAUDE_SONNET_5 = ModelConfig(
         provider="anthropic",
         api_name="claude-sonnet-5",
-        input_price_usd=Decimal("0.000003"),
-        output_price_usd=Decimal("0.000015"),
+        input_price_usd=Decimal("0.000002"),
+        output_price_usd=Decimal("0.00001"),
+        cache_read_price_usd=Decimal("0.0000002"),
+        cache_write_price_usd=Decimal("0.0000025"),
         supports_temperature=False,
     )
     # Claude Haiku 5.5 — successor to Haiku 4.5, released 2026-10-07. Priced by
-    # prompt length: $0.10/$0.50 per MTok for prompts up to 100k tokens,
-    # $0.50/$2.50 above (platform.claude.com/docs/en/about-claude/pricing).
-    # The registry has one rate per model, so this carries the <=100k tier;
-    # prompts over 100k tokens are under-billed by 5x until a length-tiered
-    # rate exists. Adaptive thinking; a non-default temperature/top_p/top_k
-    # returns HTTP 400, so supports_temperature=False.
+    # prompt length: $0.10/$0.50 per MTok ($0.01 cache read, $0.125 5m write)
+    # for prompts up to 100k tokens, and 5x all rates above 100k tokens
+    # (platform.claude.com/docs/en/about-claude/pricing). Adaptive thinking;
+    # a non-default temperature/top_p/top_k returns HTTP 400, so
+    # supports_temperature=False.
     CLAUDE_HAIKU_5_5 = ModelConfig(
         provider="anthropic",
         api_name="claude-haiku-5-5",
         input_price_usd=Decimal("0.0000001"),
         output_price_usd=Decimal("0.0000005"),
+        cache_read_price_usd=Decimal("0.00000001"),
+        cache_write_price_usd=Decimal("0.000000125"),
+        long_context_threshold=100_001,
+        long_context_multiplier=Decimal("5"),
         supports_temperature=False,
     )
     CLAUDE_HAIKU_4_5 = ModelConfig(
@@ -709,24 +751,32 @@ class SupportedModel(Enum):
         api_name="claude-haiku-4-5-20251001",
         input_price_usd=Decimal("0.000001"),
         output_price_usd=Decimal("0.000005"),
+        cache_read_price_usd=Decimal("0.0000001"),
+        cache_write_price_usd=Decimal("0.00000125"),
     )
     CLAUDE_OPUS_4_5 = ModelConfig(
         provider="anthropic",
         api_name="claude-opus-4-5-20251101",
         input_price_usd=Decimal("0.000005"),
         output_price_usd=Decimal("0.000025"),
+        cache_read_price_usd=Decimal("0.0000005"),
+        cache_write_price_usd=Decimal("0.00000625"),
     )
     CLAUDE_OPUS_4_6 = ModelConfig(
         provider="anthropic",
         api_name="claude-opus-4-6",
         input_price_usd=Decimal("0.000005"),
         output_price_usd=Decimal("0.000025"),
+        cache_read_price_usd=Decimal("0.0000005"),
+        cache_write_price_usd=Decimal("0.00000625"),
     )
     CLAUDE_OPUS_4_7 = ModelConfig(
         provider="anthropic",
         api_name="claude-opus-4-7",
         input_price_usd=Decimal("0.000005"),
         output_price_usd=Decimal("0.000025"),
+        cache_read_price_usd=Decimal("0.0000005"),
+        cache_write_price_usd=Decimal("0.00000625"),
         supports_temperature=False,
     )
     CLAUDE_OPUS_4_8 = ModelConfig(
@@ -734,6 +784,8 @@ class SupportedModel(Enum):
         api_name="claude-opus-4-8",
         input_price_usd=Decimal("0.000005"),
         output_price_usd=Decimal("0.000025"),
+        cache_read_price_usd=Decimal("0.0000005"),
+        cache_write_price_usd=Decimal("0.00000625"),
         supports_temperature=False,
     )
     # Claude Opus 5.5 — successor to Opus 5, GA 2026-09-22. Leads on agentic
@@ -746,6 +798,8 @@ class SupportedModel(Enum):
         api_name="claude-opus-5-5",
         input_price_usd=Decimal("0.000004"),
         output_price_usd=Decimal("0.00002"),
+        cache_read_price_usd=Decimal("0.0000002"),
+        cache_write_price_usd=Decimal("0.000005"),
         supports_temperature=False,
     )
     # Claude Opus 5 — the current Opus, a drop-in upgrade at Opus 4.8's pricing
@@ -756,6 +810,8 @@ class SupportedModel(Enum):
         api_name="claude-opus-5",
         input_price_usd=Decimal("0.000005"),
         output_price_usd=Decimal("0.000025"),
+        cache_read_price_usd=Decimal("0.0000005"),
+        cache_write_price_usd=Decimal("0.00000625"),
         supports_temperature=False,
     )
     # Claude Fable 5 — Anthropic's most capable widely released model (GA on the
@@ -766,6 +822,8 @@ class SupportedModel(Enum):
         api_name="claude-fable-5",
         input_price_usd=Decimal("0.00001"),
         output_price_usd=Decimal("0.00005"),
+        cache_read_price_usd=Decimal("0.000001"),
+        cache_write_price_usd=Decimal("0.0000125"),
         supports_temperature=False,
     )
     # Claude Fable 5.2 — successor to Fable 5.1, released 2026-11-09 at $8/$40
@@ -777,6 +835,8 @@ class SupportedModel(Enum):
         api_name="claude-fable-5-2",
         input_price_usd=Decimal("0.000008"),
         output_price_usd=Decimal("0.00004"),
+        cache_read_price_usd=Decimal("0.0000002"),
+        cache_write_price_usd=Decimal("0.00001"),
         supports_temperature=False,
     )
     # Claude Fable 5.1 — successor to Fable 5, GA on the first-party API from
@@ -788,6 +848,8 @@ class SupportedModel(Enum):
         api_name="claude-fable-5-1",
         input_price_usd=Decimal("0.00001"),
         output_price_usd=Decimal("0.00005"),
+        cache_read_price_usd=Decimal("0.00000025"),
+        cache_write_price_usd=Decimal("0.0000125"),
         supports_temperature=False,
     )
 
@@ -996,6 +1058,10 @@ class SupportedModel(Enum):
     )
 
     # ── xAI Grok ────────────────────────────────────────────────────────
+    # Cache-read prices are the "Cached input" column of docs.x.ai/docs/models
+    # (< 200k prompt tokens, the tier these input rates are). xAI caches
+    # automatically; the backend sends a per-conversation prompt_cache_key so
+    # a conversation's turns reach the server holding its cache.
     # Grok 4.7 — xAI's newest flagship (released 2026-09-21), a larger base
     # model (2.1T params, up from 4.6's 1.5T per xAI's announcement) at the
     # same $2/$6 per MTok sticker and 500K context as Grok 4.6. xAI's own
@@ -1008,24 +1074,36 @@ class SupportedModel(Enum):
         api_name="grok-4.7",
         input_price_usd=Decimal("0.000002"),
         output_price_usd=Decimal("0.000006"),
+        cache_read_price_usd=Decimal("0.0000005"),
+        long_context_threshold=_XAI_LONG_CONTEXT_THRESHOLD,
+        long_context_multiplier=_XAI_LONG_CONTEXT_MULTIPLIER,
     )
     GROK_4_6 = ModelConfig(
         provider="x-ai",
         api_name="grok-4.6",
         input_price_usd=Decimal("0.000002"),
         output_price_usd=Decimal("0.000006"),
+        cache_read_price_usd=Decimal("0.0000005"),
+        long_context_threshold=_XAI_LONG_CONTEXT_THRESHOLD,
+        long_context_multiplier=_XAI_LONG_CONTEXT_MULTIPLIER,
     )
     GROK_4_5 = ModelConfig(
         provider="x-ai",
         api_name="grok-4.5",
         input_price_usd=Decimal("0.000002"),
         output_price_usd=Decimal("0.000006"),
+        cache_read_price_usd=Decimal("0.0000003"),
+        long_context_threshold=_XAI_LONG_CONTEXT_THRESHOLD,
+        long_context_multiplier=_XAI_LONG_CONTEXT_MULTIPLIER,
     )
     GROK_4_3 = ModelConfig(
         provider="x-ai",
         api_name="grok-4.3",
         input_price_usd=Decimal("0.00000125"),
         output_price_usd=Decimal("0.0000025"),
+        cache_read_price_usd=Decimal("0.0000002"),
+        long_context_threshold=_XAI_LONG_CONTEXT_THRESHOLD,
+        long_context_multiplier=_XAI_LONG_CONTEXT_MULTIPLIER,
     )
     # ── xAI models retired on 2026-05-15 ────────────────────────────────
     # xAI retired these slugs (docs.x.ai/developers/migration/may-15-retirement)
@@ -1043,6 +1121,9 @@ class SupportedModel(Enum):
         api_name="grok-4",
         input_price_usd=_XAI_RETIRED_INPUT_USD,
         output_price_usd=_XAI_RETIRED_OUTPUT_USD,
+        cache_read_price_usd=_XAI_RETIRED_CACHE_READ_USD,
+        long_context_threshold=_XAI_LONG_CONTEXT_THRESHOLD,
+        long_context_multiplier=_XAI_LONG_CONTEXT_MULTIPLIER,
     )
     # -> grok-4.3 (low reasoning effort)
     GROK_4_FAST = ModelConfig(
@@ -1050,6 +1131,9 @@ class SupportedModel(Enum):
         api_name="grok-4-fast",
         input_price_usd=_XAI_RETIRED_INPUT_USD,
         output_price_usd=_XAI_RETIRED_OUTPUT_USD,
+        cache_read_price_usd=_XAI_RETIRED_CACHE_READ_USD,
+        long_context_threshold=_XAI_LONG_CONTEXT_THRESHOLD,
+        long_context_multiplier=_XAI_LONG_CONTEXT_MULTIPLIER,
     )
     # -> grok-4.3 (low reasoning effort)
     GROK_4_1_FAST = ModelConfig(
@@ -1057,6 +1141,9 @@ class SupportedModel(Enum):
         api_name="grok-4-1-fast",
         input_price_usd=_XAI_RETIRED_INPUT_USD,
         output_price_usd=_XAI_RETIRED_OUTPUT_USD,
+        cache_read_price_usd=_XAI_RETIRED_CACHE_READ_USD,
+        long_context_threshold=_XAI_LONG_CONTEXT_THRESHOLD,
+        long_context_multiplier=_XAI_LONG_CONTEXT_MULTIPLIER,
     )
     # -> grok-4.3 (reasoning effort "none")
     GROK_4_1_FAST_NON_REASONING = ModelConfig(
@@ -1064,18 +1151,27 @@ class SupportedModel(Enum):
         api_name="grok-4-1-fast-non-reasoning",
         input_price_usd=_XAI_RETIRED_INPUT_USD,
         output_price_usd=_XAI_RETIRED_OUTPUT_USD,
+        cache_read_price_usd=_XAI_RETIRED_CACHE_READ_USD,
+        long_context_threshold=_XAI_LONG_CONTEXT_THRESHOLD,
+        long_context_multiplier=_XAI_LONG_CONTEXT_MULTIPLIER,
     )
     GROK_4_20_REASONING = ModelConfig(
         provider="x-ai",
         api_name="grok-4.20-reasoning",
         input_price_usd=Decimal("0.000002"),
         output_price_usd=Decimal("0.000006"),
+        cache_read_price_usd=Decimal("0.0000002"),
+        long_context_threshold=_XAI_LONG_CONTEXT_THRESHOLD,
+        long_context_multiplier=_XAI_LONG_CONTEXT_MULTIPLIER,
     )
     GROK_4_20_NON_REASONING = ModelConfig(
         provider="x-ai",
         api_name="grok-4.20-non-reasoning",
         input_price_usd=Decimal("0.000002"),
         output_price_usd=Decimal("0.000006"),
+        cache_read_price_usd=Decimal("0.0000002"),
+        long_context_threshold=_XAI_LONG_CONTEXT_THRESHOLD,
+        long_context_multiplier=_XAI_LONG_CONTEXT_MULTIPLIER,
     )
     # Retired 2026-05-15 -> grok-build-0.1, billed at grok-4.3's rate. See the
     # retired-slug note above.
@@ -1084,6 +1180,9 @@ class SupportedModel(Enum):
         api_name="grok-code-fast-1",
         input_price_usd=_XAI_RETIRED_INPUT_USD,
         output_price_usd=_XAI_RETIRED_OUTPUT_USD,
+        cache_read_price_usd=_XAI_RETIRED_CACHE_READ_USD,
+        long_context_threshold=_XAI_LONG_CONTEXT_THRESHOLD,
+        long_context_multiplier=_XAI_LONG_CONTEXT_MULTIPLIER,
     )
     # Image generation via xAI's OpenAI-compatible /images/generations endpoint.
     # grok-2-image-1212 was retired in February 2026; grok-imagine-image is its
@@ -1281,6 +1380,10 @@ class SupportedModel(Enum):
     )
 
     # ── OpenRouter (OpenAI-compatible) ──────────────────────────────────
+    # Cache-read prices are each endpoint's ``input_cache_read`` in
+    # openrouter.ai/api/v1/models/<id>/endpoints (the pinned endpoint's, where
+    # one is pinned). None of these endpoints lists an ``input_cache_write``
+    # price: they cache automatically and bill a write as ordinary input.
     # AionLabs Aion 3.5 — multi-model roleplay/storytelling system built on
     # GLM, released 2026-09-23, 262K context. AionLabs is its only OpenRouter
     # provider, so there is nothing to pin. Rate from openrouter.ai/api/v1/
@@ -1291,6 +1394,7 @@ class SupportedModel(Enum):
         api_name="aion-labs/aion-3.5",
         input_price_usd=Decimal("0.000003"),
         output_price_usd=Decimal("0.000006"),
+        cache_read_price_usd=Decimal("0.00000075"),
     )
     # Amazon Ergo 1.0 — open-weight agentic reasoning MoE (1.1T total / 55B
     # active), released 2026-12-01, 1M context, 131K max output, text only.
@@ -1305,6 +1409,7 @@ class SupportedModel(Enum):
         api_name="amazon/ergo-1.0",
         input_price_usd=Decimal("0.000001"),
         output_price_usd=Decimal("0.000003"),
+        cache_read_price_usd=Decimal("0.00000003"),
         supports_temperature=False,
         openrouter_provider="amazon-bedrock/global",
     )
@@ -1340,6 +1445,7 @@ class SupportedModel(Enum):
         api_name="nousresearch/hermes-4-405b",
         input_price_usd=Decimal("0.000001"),
         output_price_usd=Decimal("0.000003"),
+        cache_read_price_usd=Decimal("0.0000002"),
     )
     # Rate from openrouter.ai/api/v1/models, which is authoritative for both
     # price and availability.
@@ -1348,6 +1454,7 @@ class SupportedModel(Enum):
         api_name="tencent/hy3",
         input_price_usd=Decimal("0.000000132"),
         output_price_usd=Decimal("0.000000528"),
+        cache_read_price_usd=Decimal("0.000000033"),
     )
 
     # ── Z.ai (Model API, OpenAI-compatible) ─────────────────────────────
@@ -1597,12 +1704,18 @@ class SupportedModel(Enum):
         api_name="grok-3-mini",
         input_price_usd=_XAI_RETIRED_INPUT_USD,
         output_price_usd=_XAI_RETIRED_OUTPUT_USD,
+        cache_read_price_usd=_XAI_RETIRED_CACHE_READ_USD,
+        long_context_threshold=_XAI_LONG_CONTEXT_THRESHOLD,
+        long_context_multiplier=_XAI_LONG_CONTEXT_MULTIPLIER,
     )
     GROK_3 = ModelConfig(
         provider="x-ai",
         api_name="grok-3-latest",
         input_price_usd=_XAI_RETIRED_INPUT_USD,
         output_price_usd=_XAI_RETIRED_OUTPUT_USD,
+        cache_read_price_usd=_XAI_RETIRED_CACHE_READ_USD,
+        long_context_threshold=_XAI_LONG_CONTEXT_THRESHOLD,
+        long_context_multiplier=_XAI_LONG_CONTEXT_MULTIPLIER,
     )
 
 

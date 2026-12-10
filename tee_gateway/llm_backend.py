@@ -6,6 +6,7 @@ and shared HTTP clients. Replaces src/server.py as the direct LLM backend
 called from the Flask/connexion controllers.
 """
 
+import hashlib
 import json
 import logging
 from collections.abc import Mapping
@@ -52,6 +53,10 @@ _LIMITS = httpx.Limits(
 
 # BytePlus ModelArk OpenAI-compatible endpoint (ap-southeast)
 BYTEDANCE_BASE_URL = "https://ark.ap-southeast.bytepluses.com/api/v3"
+
+# Anthropic's request-level prompt caching, 5-minute TTL (the default; the
+# 1-hour TTL writes at 2x input and is not priced in the registry).
+ANTHROPIC_CACHE_CONTROL: Dict[str, str] = {"type": "ephemeral"}
 
 # OpenRouter's OpenAI-compatible endpoint.
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
@@ -256,6 +261,54 @@ def get_provider_from_model(model: str) -> str:
 # chunk and the output quadratically, so their usage is taken from the latest
 # chunk instead.
 CUMULATIVE_USAGE_PROVIDERS = frozenset({"x-ai", "refuseless"})
+
+
+# Providers that route a request to a cache server by a client-supplied key.
+# xAI caches automatically, but per server: without ``prompt_cache_key``
+# consecutive turns of a conversation can land on different servers and miss
+# the cache (docs.x.ai, Prompt caching > Maximizing cache hits).
+PROMPT_CACHE_KEY_PROVIDERS = frozenset({"x-ai"})
+
+
+def conversation_cache_key(messages: list) -> str:
+    """A key that is the same on every turn of one conversation.
+
+    The gateway sees no conversation id, so the key is a hash of the
+    conversation's opening: every message up to and including the first user
+    message. A later turn appends to the history and never changes that part,
+    so it hashes the same; a different conversation almost always differs
+    there. Two conversations that do open identically share a key, which only
+    routes them to the same cache server — the cache still matches on content.
+    The provider already receives these messages, so the hash discloses
+    nothing new.
+    """
+    digest = hashlib.sha256()
+    for message in messages:
+        digest.update(
+            json.dumps(
+                [message.type, message.content], sort_keys=True, default=str
+            ).encode()
+        )
+        if message.type == "human":
+            break
+    return digest.hexdigest()[:32]
+
+
+def prompt_cache_kwargs(provider: str, messages: list) -> Dict[str, Any]:
+    """Per-request kwargs that enable or route provider prompt caching.
+
+    Passed on chat requests (not single-shot ``/v1/completions``):
+    - Anthropic caches only when asked; top-level ``cache_control`` enables
+      its 5-minute automatic caching so follow-up turns read prior history at
+      the cache-hit rate.
+    - xAI caches automatically per server; ``prompt_cache_key`` routes a
+      conversation's turns to the same server.
+    """
+    if provider == "anthropic":
+        return {"cache_control": ANTHROPIC_CACHE_CONTROL}
+    if provider in PROMPT_CACHE_KEY_PROVIDERS:
+        return {"prompt_cache_key": conversation_cache_key(messages)}
+    return {}
 
 
 def non_streaming_invoke_kwargs(provider: str) -> Dict[str, Any]:
@@ -843,6 +896,25 @@ def validate_attachments(messages: list, model: str) -> None:
             )
 
 
+def _strip_cache_control(content: Any) -> Any:
+    """Drop caller-supplied ``cache_control`` from message content blocks.
+
+    The gateway owns prompt-caching policy (5-minute automatic caching on
+    Anthropic chat requests) and prices only the 5-minute write tier. Letting
+    caller blocks carry ``cache_control`` would allow 1-hour writes (2x input)
+    to be billed at the 5-minute rate (1.25x) or trigger HTTP 400 errors on
+    TTL mismatch or exceeding Anthropic's 4-breakpoint limit.
+    """
+    if isinstance(content, list):
+        return [
+            {k: v for k, v in part.items() if k != "cache_control"}
+            if isinstance(part, dict) and "cache_control" in part
+            else part
+            for part in content
+        ]
+    return content
+
+
 def convert_messages(messages: list) -> List[Any]:
     """Convert OpenAI-format message objects or dicts to LangChain message objects."""
     langchain_messages: List[BaseMessage] = []
@@ -865,6 +937,8 @@ def convert_messages(messages: list) -> List[Any]:
             tool_calls = getattr(msg, "tool_calls", None)
             tool_call_id = getattr(msg, "tool_call_id", None)
             name = getattr(msg, "name", None)
+
+        content = _strip_cache_control(content)
 
         if role == "system":
             langchain_messages.append(SystemMessage(content=content))
@@ -939,6 +1013,16 @@ def convert_messages(messages: list) -> List[Any]:
     return langchain_messages
 
 
+def _as_mapping(value: Any) -> Mapping[str, Any] | None:
+    if isinstance(value, Mapping):
+        return value
+    model_dump = getattr(value, "model_dump", None)
+    if callable(model_dump):
+        dumped = model_dump()
+        return dumped if isinstance(dumped, Mapping) else None
+    return None
+
+
 def extract_usage(response) -> Optional[Dict[str, int]]:
     """Extract normalized usage from LangChain or raw provider metadata.
 
@@ -947,23 +1031,16 @@ def extract_usage(response) -> Optional[Dict[str, int]]:
     ``token_usage`` object in ``response_metadata``. Supporting both shapes
     prevents a successful inference from losing its billing data.
     """
-
-    def as_mapping(value: Any) -> Mapping[str, Any] | None:
-        if isinstance(value, Mapping):
-            return value
-        model_dump = getattr(value, "model_dump", None)
-        if callable(model_dump):
-            dumped = model_dump()
-            return dumped if isinstance(dumped, Mapping) else None
-        return None
-
-    metadata = as_mapping(getattr(response, "usage_metadata", None))
-    if metadata is None:
-        response_metadata = as_mapping(getattr(response, "response_metadata", None))
-        if response_metadata is not None:
-            metadata = as_mapping(
-                response_metadata.get("token_usage") or response_metadata.get("usage")
-            )
+    usage_metadata = _as_mapping(getattr(response, "usage_metadata", None))
+    response_metadata = _as_mapping(getattr(response, "response_metadata", None))
+    raw_usage = (
+        _as_mapping(
+            response_metadata.get("token_usage") or response_metadata.get("usage")
+        )
+        if response_metadata is not None
+        else None
+    )
+    metadata = usage_metadata if usage_metadata is not None else raw_usage
 
     if metadata is None:
         return None
@@ -982,23 +1059,109 @@ def extract_usage(response) -> Optional[Dict[str, int]]:
 
     reasoning_tokens = 0
     for details_key in ("output_token_details", "output_tokens_details"):
-        details = as_mapping(metadata.get(details_key))
+        details = _as_mapping(metadata.get(details_key))
         if details is not None:
             reasoning_tokens = int(
                 details.get("reasoning", details.get("reasoning_tokens", 0)) or 0
             )
             break
     if reasoning_tokens == 0:
-        details = as_mapping(metadata.get("completion_tokens_details"))
+        details = _as_mapping(metadata.get("completion_tokens_details"))
         if details is not None:
             reasoning_tokens = int(details.get("reasoning_tokens", 0) or 0)
+
+    cache_read_tokens, cache_write_tokens = _cache_token_counts(metadata)
+    # langchain-openai builds usage_metadata.input_token_details from
+    # cached_tokens only and drops OpenRouter/OpenAI's cache_write_tokens.
+    # Recover it from the raw response_metadata token_usage when present.
+    if usage_metadata is not None and raw_usage is not None and cache_write_tokens == 0:
+        _, raw_cache_write = _cache_token_counts(raw_usage)
+        if raw_cache_write > 0:
+            cache_write_tokens = raw_cache_write
 
     return {
         "prompt_tokens": prompt_tokens,
         "completion_tokens": completion_tokens,
         "total_tokens": total,
         "reasoning_tokens": reasoning_tokens,
+        "cache_read_tokens": cache_read_tokens,
+        "cache_write_tokens": cache_write_tokens,
     }
+
+
+def openai_usage(
+    prompt_tokens: int,
+    completion_tokens: int,
+    total_tokens: int,
+    cache_read_tokens: int = 0,
+    cache_write_tokens: int = 0,
+) -> Dict[str, Any]:
+    """The ``usage`` block of a chat response, in OpenAI's shape.
+
+    Cached input rides in ``prompt_tokens_details`` as OpenAI reports it
+    (``cached_tokens``), with OpenRouter's ``cache_write_tokens`` beside it;
+    both are part of ``prompt_tokens``, not added to it. The details object
+    is present only when the provider served or wrote any of the prompt from
+    its cache, so a response without caching is shaped exactly as before.
+    """
+    usage: Dict[str, Any] = {
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
+        "total_tokens": total_tokens,
+    }
+    if cache_read_tokens > 0 or cache_write_tokens > 0:
+        details: Dict[str, int] = {"cached_tokens": cache_read_tokens}
+        if cache_write_tokens > 0:
+            details["cache_write_tokens"] = cache_write_tokens
+        usage["prompt_tokens_details"] = details
+    return usage
+
+
+# langchain's names for prompt-cache writes in ``input_token_details``:
+# langchain-anthropic reports Anthropic's ``cache_creation_input_tokens`` as
+# ``cache_creation``, or splits it by TTL into the two ephemeral keys (and then
+# zeroes ``cache_creation``, so summing all three never double counts).
+_CACHE_WRITE_DETAIL_KEYS = (
+    "cache_creation",
+    "ephemeral_5m_input_tokens",
+    "ephemeral_1h_input_tokens",
+)
+
+
+def _cache_token_counts(metadata: Mapping[str, Any]) -> tuple[int, int]:
+    """Input tokens served from, and written to, the provider's prompt cache.
+
+    Both are subsets of the prompt token count, which every provider package
+    reports including them. Read from langchain's ``input_token_details``
+    (``cache_read`` for OpenAI-compatible providers, Anthropic and Gemini) or,
+    for a raw OpenAI-style usage object, ``prompt_tokens_details``
+    (``cached_tokens``; OpenRouter adds ``cache_write_tokens``) and the
+    Responses API's ``input_tokens_details``.
+    """
+
+    def count(details: Mapping[str, Any], *keys: str) -> int:
+        total = 0
+        for key in keys:
+            value = details.get(key)
+            if (
+                isinstance(value, (int, float))
+                and not isinstance(value, bool)
+                and value > 0
+            ):
+                total += int(value)
+        return total
+
+    details = _as_mapping(metadata.get("input_token_details"))
+    if details is not None:
+        return count(details, "cache_read"), count(details, *_CACHE_WRITE_DETAIL_KEYS)
+    for details_key in ("prompt_tokens_details", "input_tokens_details"):
+        details = _as_mapping(metadata.get(details_key))
+        if details is not None:
+            return (
+                count(details, "cached_tokens"),
+                count(details, "cache_write_tokens"),
+            )
+    return 0, 0
 
 
 # Web search is not a provider feature here — the gateway serves it as its own

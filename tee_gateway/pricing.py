@@ -17,7 +17,11 @@ from tee_gateway.definitions import (
     ASSET_DECIMALS_BY_ADDRESS,
     BASE_MAINNET_OPG_ADDRESS,
 )
-from tee_gateway.model_registry import WEB_SEARCH_PRICE_USD, get_model_config
+from tee_gateway.model_registry import (
+    WEB_SEARCH_PRICE_USD,
+    ModelConfig,
+    get_model_config,
+)
 
 logger = logging.getLogger("llm_server.dynamic_pricing")
 
@@ -49,6 +53,55 @@ class SessionCost(BaseModel):
         return format(value, "f")
 
 
+def _input_cost_usd(
+    cfg: ModelConfig, in_tok: int, usage: dict
+) -> tuple[Decimal, int, int]:
+    """USD for a request's input tokens, split by how the provider served them.
+
+    ``prompt_tokens`` counts every input token, cached or not (every provider
+    package reports it that way; langchain-anthropic adds Anthropic's cache
+    counts back in). ``cache_read_tokens`` of them were served from the
+    provider's prompt cache and ``cache_write_tokens`` were written to it;
+    each is billed at the model's rate for that, or at the input rate when it
+    has none.
+
+    The counts are clamped to ``prompt_tokens`` so a malformed usage object
+    can never bill fewer tokens than were sent, or more. Writes are clamped
+    ahead of reads because cache writes can cost more than base input (1.25x),
+    keeping overflow clamping conservative rather than under-billing.
+
+    Returns ``(input_usd, clamped_read_tokens, clamped_write_tokens)``.
+    """
+    raw_read = max(0, int(usage.get("cache_read_tokens", 0) or 0))
+    raw_write = max(0, int(usage.get("cache_write_tokens", 0) or 0))
+    if raw_read + raw_write > in_tok:
+        logger.warning(
+            "Cache token counts exceed prompt_tokens (read=%d write=%d prompt=%d); clamping",
+            raw_read,
+            raw_write,
+            in_tok,
+        )
+    write_tok = min(in_tok, raw_write)
+    read_tok = min(in_tok - write_tok, raw_read)
+    uncached_tok = in_tok - write_tok - read_tok
+    read_price = (
+        cfg.cache_read_price_usd
+        if cfg.cache_read_price_usd is not None
+        else cfg.input_price_usd
+    )
+    write_price = (
+        cfg.cache_write_price_usd
+        if cfg.cache_write_price_usd is not None
+        else cfg.input_price_usd
+    )
+    input_usd = (
+        Decimal(uncached_tok) * cfg.input_price_usd
+        + Decimal(read_tok) * read_price
+        + Decimal(write_tok) * write_price
+    )
+    return input_usd, read_tok, write_tok
+
+
 def compute_session_cost(
     model: str,
     usage: dict,
@@ -78,6 +131,7 @@ def compute_session_cost(
         cfg = get_model_config(model.strip().lower())
         in_tok = max(0, int(usage["prompt_tokens"]))
         out_tok = max(0, int(usage["completion_tokens"]))
+        input_usd, read_tok, write_tok = _input_cost_usd(cfg, in_tok, usage)
 
         if cfg.image_output and cfg.image_output_price_usd is not None:
             # Dual-rate output for Gemini image models: image-modality tokens are
@@ -90,15 +144,25 @@ def compute_session_cost(
             reasoning_tok = max(0, int(usage.get("reasoning_tokens", 0) or 0))
             reasoning_tok = min(reasoning_tok, out_tok)
             image_tok = out_tok - reasoning_tok
-            raw_usd = (
-                (Decimal(in_tok) * cfg.input_price_usd)
+            token_usd = (
+                input_usd
                 + (Decimal(image_tok) * cfg.image_output_price_usd)
                 + (Decimal(reasoning_tok) * cfg.output_price_usd)
             )
         else:
-            raw_usd = (Decimal(in_tok) * cfg.input_price_usd) + (
-                Decimal(out_tok) * cfg.output_price_usd
-            )
+            token_usd = input_usd + (Decimal(out_tok) * cfg.output_price_usd)
+
+        # Prompt-length pricing tier (e.g. xAI >= 200k at 2x, Claude Haiku 5.5
+        # > 100k at 5x). Providers count total prompt tokens including cache
+        # reads/writes toward the threshold and scale all token rates uniformly.
+        if (
+            cfg.long_context_threshold is not None
+            and cfg.long_context_multiplier is not None
+            and in_tok >= cfg.long_context_threshold
+        ):
+            token_usd *= cfg.long_context_multiplier
+
+        raw_usd = token_usd
 
         # Image-generation models (xAI Grok, ByteDance Seedream) are billed a flat
         # price per generated image rather than per token; token prices are 0.
@@ -148,11 +212,14 @@ def compute_session_cost(
 
         logger.info(
             "DYNAMIC_SESSION_COST model=%s input_tokens=%d output_tokens=%d "
+            "cache_read_tokens=%d cache_write_tokens=%d "
             "images=%d image_usd=%s raw_usd=%s settled_usd=%s "
             "token_price_usd=%s decimals=%d cost=%d",
             model,
             in_tok,
             out_tok,
+            read_tok,
+            write_tok,
             images,
             str(image_usd),
             str(raw_usd),

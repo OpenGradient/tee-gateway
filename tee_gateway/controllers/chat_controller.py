@@ -30,7 +30,9 @@ from tee_gateway.llm_backend import (
     get_chat_model_cached,
     convert_messages,
     extract_usage,
+    openai_usage,
     non_streaming_invoke_kwargs,
+    prompt_cache_kwargs,
     validate_attachments,
     validate_reasoning_effort,
     AttachmentValidationError,
@@ -361,7 +363,9 @@ def _create_non_streaming_response(
             response = _invoke_anthropic_structured(model, rf_dict, langchain_messages)
         else:
             response = model.invoke(
-                langchain_messages, **non_streaming_invoke_kwargs(provider)
+                langchain_messages,
+                **non_streaming_invoke_kwargs(provider),
+                **prompt_cache_kwargs(provider, langchain_messages),
             )
 
         # Normalize content (Gemini may return a list of content parts, and
@@ -433,11 +437,13 @@ def _create_non_streaming_response(
         if usage:
             # Surface the standard OpenAI usage triple on the response; the
             # reasoning split rides along to the cost calculator via `usage`.
-            openai_response["usage"] = {
-                "prompt_tokens": usage["prompt_tokens"],
-                "completion_tokens": usage["completion_tokens"],
-                "total_tokens": usage["total_tokens"],
-            }
+            openai_response["usage"] = openai_usage(
+                usage["prompt_tokens"],
+                usage["completion_tokens"],
+                usage["total_tokens"],
+                usage.get("cache_read_tokens", 0),
+                usage.get("cache_write_tokens", 0),
+            )
             cost = compute_session_cost(chat_request.model, usage)
             if cost is not None:
                 openai_response["opengradient"] = cost.model_dump(mode="json")
@@ -573,10 +579,19 @@ def _create_streaming_response(
             if hasattr(ai_msg, "usage_metadata") and ai_msg.usage_metadata:
                 um = ai_msg.usage_metadata
 
+                structured_usage = extract_usage(ai_msg)
                 anthropic_structured_usage = {
                     "input_tokens": um.get("input_tokens", 0),
                     "output_tokens": um.get("output_tokens", 0),
                     "total_tokens": um.get("total_tokens", 0),
+                    "cache_read": (
+                        structured_usage["cache_read_tokens"] if structured_usage else 0
+                    ),
+                    "cache_write": (
+                        structured_usage["cache_write_tokens"]
+                        if structured_usage
+                        else 0
+                    ),
                 }
         else:
             anthropic_structured_content = None
@@ -638,6 +653,13 @@ def _create_streaming_response(
                             _otd.get("reasoning"), (int, float)
                         ):
                             final_usage["reasoning"] = _otd["reasoning"]
+                        # Cache counts are nested too (input_token_details).
+                        image_usage = extract_usage(response)
+                        if image_usage:
+                            final_usage["cache_read"] = image_usage["cache_read_tokens"]
+                            final_usage["cache_write"] = image_usage[
+                                "cache_write_tokens"
+                            ]
                     chunks_iter: list = []
                 elif anthropic_structured_content is not None:
                     # Emit the pre-computed structured result as a single chunk.
@@ -661,7 +683,10 @@ def _create_streaming_response(
                     # Terminal usage needs no per-call opt-in: every provider
                     # is constructed with stream_usage=True (see
                     # get_chat_model_cached).
-                    chunks_iter = model.stream(langchain_messages)  # type: ignore[assignment]
+                    chunks_iter = model.stream(  # type: ignore[assignment]
+                        langchain_messages,
+                        **prompt_cache_kwargs(provider, langchain_messages),
+                    )
 
                 for chunk in chunks_iter:
                     # --- Text content ---
@@ -789,6 +814,8 @@ def _create_streaming_response(
                             "output_tokens": chunk_usage["completion_tokens"],
                             "total_tokens": chunk_usage["total_tokens"],
                             "reasoning": chunk_usage.get("reasoning_tokens", 0),
+                            "cache_read": chunk_usage.get("cache_read_tokens", 0),
+                            "cache_write": chunk_usage.get("cache_write_tokens", 0),
                         }
                         if provider in CUMULATIVE_USAGE_PROVIDERS:
                             # Each chunk carries the running total so far. Keep
@@ -869,17 +896,23 @@ def _create_streaming_response(
                 )
 
                 if final_usage:
-                    final_data["usage"] = {
+                    final_data["usage"] = openai_usage(
+                        final_usage.get("input_tokens", 0),
+                        final_usage.get("output_tokens", 0),
+                        final_usage.get("total_tokens", 0),
+                        final_usage.get("cache_read", 0),
+                        final_usage.get("cache_write", 0),
+                    )
+                    # Pass thinking tokens (for the image dual-rate split) and
+                    # the cache split to the cost calculator in its own flat
+                    # names, without polluting the OpenAI usage block.
+                    cost_usage = {
                         "prompt_tokens": final_usage.get("input_tokens", 0),
                         "completion_tokens": final_usage.get("output_tokens", 0),
-                        "total_tokens": final_usage.get("total_tokens", 0),
+                        "reasoning_tokens": final_usage.get("reasoning", 0),
+                        "cache_read_tokens": final_usage.get("cache_read", 0),
+                        "cache_write_tokens": final_usage.get("cache_write", 0),
                     }
-                    # Pass thinking tokens to the cost calculator (for the image
-                    # dual-rate split) without polluting the OpenAI usage triple.
-                    cost_usage = dict(
-                        final_data["usage"],
-                        reasoning_tokens=final_usage.get("reasoning", 0),
-                    )
                     cost = compute_session_cost(chat_request.model, cost_usage)
                     if cost is not None:
                         # final_data is hand-serialized to SSE via json.dumps below,

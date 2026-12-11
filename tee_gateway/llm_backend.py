@@ -244,7 +244,12 @@ def get_provider_from_model(model: str) -> str:
 
 
 # Providers that route a request to a cache server by a client-supplied key.
-PROMPT_CACHE_KEY_PROVIDERS = frozenset({"x-ai"})
+# xAI caches per server; OpenAI routes by a hash of the prompt prefix combined
+# with the key, so without one every conversation sharing a system prompt
+# lands on the same servers and overflows them (OpenAI's prompt-caching guide:
+# about 15 requests per minute per key). GPT-5.6 and later no longer need the
+# key, and it does them no harm.
+PROMPT_CACHE_KEY_PROVIDERS = frozenset({"x-ai", "openai"})
 
 
 def conversation_cache_key(messages: list[dict[str, Any]]) -> str:

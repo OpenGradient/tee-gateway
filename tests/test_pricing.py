@@ -1687,17 +1687,68 @@ class TestPromptCacheBilling(unittest.TestCase):
         self.assertEqual(_calc_cached_usd("claude-opus-5", usage), Decimal("0.02775"))
 
     def test_model_without_cache_rate_bills_cached_at_input_rate(self):
-        # gpt-4.1 has no cache price registered: cached tokens bill as input.
+        # o3 has no published cache price any more: cached tokens bill as input.
         cached = {
             "prompt_tokens": 1000,
             "completion_tokens": 500,
             "cache_read_tokens": 900,
         }
         plain = {"prompt_tokens": 1000, "completion_tokens": 500}
-        self.assertIsNone(get_model_config("gpt-4.1").cache_read_price_usd)
-        self.assertEqual(
-            _calc_cached_usd("gpt-4.1", cached), _calc_cached_usd("gpt-4.1", plain)
-        )
+        self.assertIsNone(get_model_config("o3").cache_read_price_usd)
+        self.assertEqual(_calc_cached_usd("o3", cached), _calc_cached_usd("o3", plain))
+
+    def test_openai_cache_prices_match_published_rates(self):
+        """Standard-tier "Cached input" and "Short context 30m write" per MTok
+        (developers.openai.com/api/docs/pricing). Models before GPT-5.6 charge
+        no write premium, so they register no write price."""
+        per_mtok = {
+            "gpt-4.1": ("0.50", None),
+            "gpt-4.1-mini": ("0.10", None),
+            "gpt-5.2": ("0.175", None),
+            "gpt-5.4": ("0.25", None),
+            "gpt-5.4-mini": ("0.075", None),
+            "gpt-5.4-nano": ("0.02", None),
+            "gpt-5.5": ("0.50", None),
+            "gpt-5.6-sol": ("0.50", "6.25"),
+            "gpt-5.6-terra": ("0.20", "2.50"),
+            "gpt-5.6-luna": ("0.02", "0.25"),
+            "gpt-6-astra": ("1.00", "12.50"),
+            "gpt-6-sol": ("0.20", "2.50"),
+            "gpt-6-luna": ("0.01", "0.125"),
+            "gpt-6.2-astra": ("0.40", "10.00"),
+            "gpt-6.2-sol": ("0.10", "2.50"),
+        }
+        mtok = Decimal(1_000_000)
+        for name, (read, write) in per_mtok.items():
+            with self.subTest(model=name):
+                cfg = get_model_config(name)
+                self.assertEqual(cfg.cache_read_price_usd, Decimal(read) / mtok)
+                if write is None:
+                    self.assertIsNone(cfg.cache_write_price_usd)
+                else:
+                    self.assertEqual(cfg.cache_write_price_usd, Decimal(write) / mtok)
+
+    def test_gpt_cache_hit_billed_at_cached_input_rate(self):
+        # gpt-4.1: 1,000 uncached at $2/M, 9,000 cached at $0.50/M,
+        # 500 out at $8/M = 0.002 + 0.0045 + 0.004 = 0.0105 USD
+        usage = {
+            "prompt_tokens": 10000,
+            "completion_tokens": 500,
+            "cache_read_tokens": 9000,
+        }
+        self.assertEqual(_calc_cached_usd("gpt-4.1", usage), Decimal("0.0105"))
+
+    def test_gpt_5_6_cache_write_billed_at_1_25x_input(self):
+        # gpt-5.6-sol: 1,000 uncached at $5/M, 8,000 read at $0.50/M,
+        # 1,000 written at $6.25/M, 500 out at $30/M
+        # = 0.005 + 0.004 + 0.00625 + 0.015 = 0.03025 USD
+        usage = {
+            "prompt_tokens": 10000,
+            "completion_tokens": 500,
+            "cache_read_tokens": 8000,
+            "cache_write_tokens": 1000,
+        }
+        self.assertEqual(_calc_cached_usd("gpt-5.6-sol", usage), Decimal("0.03025"))
 
     def test_cache_counts_clamped_to_prompt_tokens(self):
         # A malformed usage object claiming more cached tokens than were sent

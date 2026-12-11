@@ -1435,18 +1435,35 @@ class SupportedModel(Enum):
         cache_read_price_usd=Decimal("0.0000003"),
         openrouter_provider="relace",
     )
-    # Tencent Hy4 Preview — 770B-parameter (49B active) open-weight MoE,
-    # open-sourced 2026-08-28, aimed at coding agents and long-horizon
-    # tool-use with a 1,048,576-token context window. Routed through
-    # OpenRouter like hy3, using OpenRouter's list pricing. Tencent
-    # recommends temperature=0.9 for inference; the model accepts the
-    # standard sampling params (OpenRouter model page), so no
-    # supports_temperature/force_temperature override is needed.
-    HY4_PREVIEW = ModelConfig(
+    # Tencent Hy4 — the release of Hy4 Preview (2026-11-04), 1,048,576-token
+    # context, text+image input. Replaces Hy4 Preview, whose OpenRouter
+    # endpoints are gone, so the hy4-preview names resolve here. Unpinned:
+    # sorted by price, Tencent's own endpoint (currently 50% off) comes first.
+    # These rates are DeepInfra/Together's undiscounted $0.834/$2.501/$0.042
+    # per MTok (openrouter.ai/api/v1/models/tencent/hy4/endpoints), so the
+    # fallback never under-bills whichever endpoint served the request;
+    # OpenRouter's usage.cost is billed when present.
+    HY4 = ModelConfig(
         provider="openrouter",
-        api_name="tencent/hy4-preview",
+        api_name="tencent/hy4",
         input_price_usd=Decimal("0.000000834"),
         output_price_usd=Decimal("0.000002501"),
+        cache_read_price_usd=Decimal("0.000000042"),
+    )
+    # Tencent Hy4 Flash — the low-cost Hy4 variant (~1/4 of the parameters),
+    # released 2026-11-16, 1M context, text+image input. Replaces Hy3, which
+    # OpenRouter no longer serves (404 "no provider serves this model
+    # anymore"), so the hy3 names resolve here. Unpinned: sorted by price.
+    # Rates are the highest endpoint's (Tencent/DeepInfra/Fireworks, $0.07 in
+    # / $0.281 out / $0.003 cache read per MTok, openrouter.ai/api/v1/models/
+    # tencent/hy4-flash/endpoints), so the fallback never under-bills.
+    # Every endpoint lists temperature and `reasoning`, so no overrides.
+    HY4_FLASH = ModelConfig(
+        provider="openrouter",
+        api_name="tencent/hy4-flash",
+        input_price_usd=Decimal("0.00000007"),
+        output_price_usd=Decimal("0.000000281"),
+        cache_read_price_usd=Decimal("0.000000003"),
     )
     # Nous no longer serves Hermes 4 through Nous Portal, so it routes through
     # its canonical OpenRouter slug and uses OpenRouter list pricing. Only the
@@ -1460,16 +1477,6 @@ class SupportedModel(Enum):
         output_price_usd=Decimal("0.000003"),
         cache_read_price_usd=Decimal("0.0000002"),
     )
-    # Rate from openrouter.ai/api/v1/models, which is authoritative for both
-    # price and availability.
-    HY3 = ModelConfig(
-        provider="openrouter",
-        api_name="tencent/hy3",
-        input_price_usd=Decimal("0.000000132"),
-        output_price_usd=Decimal("0.000000528"),
-        cache_read_price_usd=Decimal("0.000000033"),
-    )
-
     # ── Z.ai (Model API, OpenAI-compatible) ─────────────────────────────
     # GLM-5.2 is served via a BytePlus ModelArk deployment endpoint (api_name
     # "ep-…") rather than Z.ai's own API — same model, same per-1M-token
@@ -1880,12 +1887,18 @@ _MODEL_LOOKUP: dict[str, SupportedModel] = {
     "deepseek-v4-pro-260425": SupportedModel.DEEPSEEK_V4_PRO,
     "hermes-4-405b": SupportedModel.HERMES_4_405B,
     "nousresearch/hermes-4-405b": SupportedModel.HERMES_4_405B,
-    "hy3": SupportedModel.HY3,
-    "tencent/hy3": SupportedModel.HY3,
-    "tencent/hy3:floor": SupportedModel.HY3,
-    "hy4-preview": SupportedModel.HY4_PREVIEW,
-    "hy4": SupportedModel.HY4_PREVIEW,
-    "tencent/hy4-preview": SupportedModel.HY4_PREVIEW,
+    "hy4-flash": SupportedModel.HY4_FLASH,
+    "tencent/hy4-flash": SupportedModel.HY4_FLASH,
+    # OpenRouter no longer serves Hy3; its names resolve to Hy4 Flash, its
+    # low-cost successor, so older clients' requests keep working.
+    "hy3": SupportedModel.HY4_FLASH,
+    "tencent/hy3": SupportedModel.HY4_FLASH,
+    "tencent/hy3:floor": SupportedModel.HY4_FLASH,
+    "hy4": SupportedModel.HY4,
+    "tencent/hy4": SupportedModel.HY4,
+    # Hy4 Preview has no OpenRouter endpoints left; its names resolve to Hy4.
+    "hy4-preview": SupportedModel.HY4,
+    "tencent/hy4-preview": SupportedModel.HY4,
     # Z.ai
     "glm-5.2": SupportedModel.GLM_5_2,
     "ep-20260803211658-fwpzs": SupportedModel.GLM_5_2,

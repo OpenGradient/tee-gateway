@@ -1599,7 +1599,7 @@ class TestOpenRouterProviderRouting(unittest.TestCase):
         )
 
     def test_unpinned_model_sorts_by_price(self):
-        payload = self._payload("hy3")
+        payload = self._payload("hy4-flash")
         self.assertEqual(
             payload["extra_body"],
             {"provider": {"sort": "price"}, "usage": {"include": True}},

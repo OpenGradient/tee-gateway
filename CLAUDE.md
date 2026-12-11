@@ -265,10 +265,15 @@ does:
 - Responses carry the counts as `usage.prompt_tokens_details`
   (`cached_tokens`, plus `cache_write_tokens` when nonzero), present only
   when the provider cached something.
-- Cache prices are registered for the Claude, xAI and OpenRouter models.
-  OpenAI, Gemini and ByteDance report cached tokens too, but have no cache
-  price yet, so their hits still bill at the input rate.
-- xAI caches automatically but per server, so every xAI chat request sends a
+- Cache prices are registered for the Claude, xAI, OpenRouter and current
+  OpenAI models. OpenAI reads are 0.1x input (0.05x on GPT-6.2); from
+  GPT-5.6 on a write costs 1.25x input (the default 30-minute lifetime),
+  earlier GPT models charge no write premium. gpt-5, gpt-5-mini, o3 and the
+  retired gpt-4.1-nano/o4-mini have no published cache rate. Gemini and
+  ByteDance report cached tokens too, but have no cache price yet, so their
+  hits still bill at the input rate.
+- xAI and OpenAI cache automatically but route by key, so every xAI and
+  OpenAI chat request (Chat Completions and Responses API) sends a
   `prompt_cache_key` (`conversation_cache_key`): a hash of the conversation's
   opening messages, the same on every turn, which routes a conversation's
   turns to the server holding its cache.

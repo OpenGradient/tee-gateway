@@ -415,17 +415,28 @@ _GROK_IMAGE_ASPECT_RATIOS: dict[str, str] = {
 @unique
 class SupportedModel(Enum):
     # ── OpenAI ──────────────────────────────────────────────────────────
+    # OpenAI caches prompt prefixes automatically (no request flag). Cache
+    # prices are the "Cached input" and "Short context 30m write" columns of
+    # the Standard tier (developers.openai.com/api/docs/pricing, 2026-12-11).
+    # Reads are 0.1x input (0.05x on GPT-6.2). From GPT-5.6 on, a write is
+    # billed at 1.25x input for the default 30-minute lifetime (the gateway
+    # never asks for the 12h one); earlier models charge no write premium, so
+    # they set no cache_write_price_usd. gpt-5, gpt-5-mini, gpt-4.1-nano, o3
+    # and o4-mini have no published row any more and keep billing hits at
+    # the input rate.
     GPT_4_1 = ModelConfig(
         provider="openai",
         api_name="gpt-4.1-2025-04-14",
         input_price_usd=Decimal("0.000002"),
         output_price_usd=Decimal("0.000008"),
+        cache_read_price_usd=Decimal("0.0000005"),
     )
     GPT_4_1_MINI = ModelConfig(
         provider="openai",
         api_name="gpt-4.1-mini",
         input_price_usd=Decimal("0.0000004"),
         output_price_usd=Decimal("0.0000016"),
+        cache_read_price_usd=Decimal("0.0000001"),
     )
     # Shuts down 2026-10-23 (OpenAI names this exact slug, not a dated
     # snapshot, so it stops resolving that day). Replacement: gpt-5.6-luna.
@@ -473,36 +484,43 @@ class SupportedModel(Enum):
         api_name="gpt-5.2",
         input_price_usd=Decimal("0.00000175"),
         output_price_usd=Decimal("0.000014"),
+        cache_read_price_usd=Decimal("0.000000175"),
     )
     GPT_5_4 = ModelConfig(
         provider="openai",
         api_name="gpt-5.4",
         input_price_usd=Decimal("0.0000025"),
         output_price_usd=Decimal("0.000015"),
+        cache_read_price_usd=Decimal("0.00000025"),
     )
     GPT_5_4_MINI = ModelConfig(
         provider="openai",
         api_name="gpt-5.4-mini",
         input_price_usd=Decimal("0.00000075"),
         output_price_usd=Decimal("0.0000045"),
+        cache_read_price_usd=Decimal("0.000000075"),
     )
     GPT_5_4_NANO = ModelConfig(
         provider="openai",
         api_name="gpt-5.4-nano",
         input_price_usd=Decimal("0.0000002"),
         output_price_usd=Decimal("0.00000125"),
+        cache_read_price_usd=Decimal("0.00000002"),
     )
     GPT_5_5 = ModelConfig(
         provider="openai",
         api_name="gpt-5.5",
         input_price_usd=Decimal("0.000005"),
         output_price_usd=Decimal("0.00003"),
+        cache_read_price_usd=Decimal("0.0000005"),
     )
     GPT_5_6_SOL = ModelConfig(
         provider="openai",
         api_name="gpt-5.6-sol",
         input_price_usd=Decimal("0.000005"),
         output_price_usd=Decimal("0.00003"),
+        cache_read_price_usd=Decimal("0.0000005"),
+        cache_write_price_usd=Decimal("0.00000625"),
         responses_api_for_tools=True,
     )
     GPT_5_6_TERRA = ModelConfig(
@@ -510,6 +528,8 @@ class SupportedModel(Enum):
         api_name="gpt-5.6-terra",
         input_price_usd=Decimal("0.0000025"),
         output_price_usd=Decimal("0.000015"),
+        cache_read_price_usd=Decimal("0.0000002"),
+        cache_write_price_usd=Decimal("0.0000025"),
         responses_api_for_tools=True,
     )
     GPT_5_6_LUNA = ModelConfig(
@@ -517,6 +537,8 @@ class SupportedModel(Enum):
         api_name="gpt-5.6-luna",
         input_price_usd=Decimal("0.000001"),
         output_price_usd=Decimal("0.000006"),
+        cache_read_price_usd=Decimal("0.00000002"),
+        cache_write_price_usd=Decimal("0.00000025"),
         responses_api_for_tools=True,
     )
     # GPT-6.2 Astra and GPT-6.2 Sol (released 2026-11-17) — point releases of
@@ -532,6 +554,8 @@ class SupportedModel(Enum):
         api_name="gpt-6.2-astra",
         input_price_usd=Decimal("0.000008"),
         output_price_usd=Decimal("0.00004"),
+        cache_read_price_usd=Decimal("0.0000004"),
+        cache_write_price_usd=Decimal("0.00001"),
         responses_api_for_tools=True,
         supports_temperature=False,
     )
@@ -540,6 +564,8 @@ class SupportedModel(Enum):
         api_name="gpt-6.2-sol",
         input_price_usd=Decimal("0.000002"),
         output_price_usd=Decimal("0.00001"),
+        cache_read_price_usd=Decimal("0.0000001"),
+        cache_write_price_usd=Decimal("0.0000025"),
         responses_api_for_tools=True,
         supports_temperature=False,
     )
@@ -555,6 +581,8 @@ class SupportedModel(Enum):
         api_name="gpt-6-astra",
         input_price_usd=Decimal("0.00001"),
         output_price_usd=Decimal("0.00005"),
+        cache_read_price_usd=Decimal("0.000001"),
+        cache_write_price_usd=Decimal("0.0000125"),
         responses_api_for_tools=True,
         supports_temperature=False,
     )
@@ -574,6 +602,8 @@ class SupportedModel(Enum):
         api_name="gpt-6-sol",
         input_price_usd=Decimal("0.000002"),
         output_price_usd=Decimal("0.00001"),
+        cache_read_price_usd=Decimal("0.0000002"),
+        cache_write_price_usd=Decimal("0.0000025"),
         responses_api_for_tools=True,
         supports_temperature=False,
     )
@@ -582,6 +612,8 @@ class SupportedModel(Enum):
         api_name="gpt-6-luna",
         input_price_usd=Decimal("0.0000001"),
         output_price_usd=Decimal("0.0000005"),
+        cache_read_price_usd=Decimal("0.00000001"),
+        cache_write_price_usd=Decimal("0.000000125"),
         responses_api_for_tools=True,
         supports_temperature=False,
     )

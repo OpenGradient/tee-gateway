@@ -259,7 +259,8 @@ def build_chat_payload(
         if effort is not None:
             payload["reasoning_effort"] = effort
 
-    if provider == "x-ai" and opts.enable_prompt_cache and opts.prompt_cache_key:
+    # Set only for PROMPT_CACHE_KEY_PROVIDERS (xAI, OpenAI).
+    if opts.enable_prompt_cache and opts.prompt_cache_key:
         payload["prompt_cache_key"] = opts.prompt_cache_key
 
     if opts.tools:
@@ -378,6 +379,8 @@ def build_responses_payload(
     }
     if opts.reasoning_effort is not None:
         payload["reasoning"] = {"effort": opts.reasoning_effort}
+    if opts.enable_prompt_cache and opts.prompt_cache_key:
+        payload["prompt_cache_key"] = opts.prompt_cache_key
 
     # gpt-5* models (except chat) reject temperature on Responses API unless
     # reasoning.effort == "none".

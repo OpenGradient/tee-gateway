@@ -1208,12 +1208,29 @@ class TestTemperatureOmission(unittest.TestCase):
         self.assertEqual(payload["max_tokens"], 1024)
         self.assertNotIn("max_completion_tokens", payload)
 
-        # OpenAI does not get a prompt_cache_key and uses max_completion_tokens.
+        # OpenAI gets the same key and uses max_completion_tokens.
         oai_opts = self._opts("gpt-4.1", messages=opening, enable_prompt_cache=True)
-        self.assertIsNone(oai_opts.prompt_cache_key)
+        self.assertEqual(oai_opts.prompt_cache_key, key1)
         oai_payload = build_chat_payload(opening, oai_opts, stream=False)
+        self.assertEqual(oai_payload["prompt_cache_key"], key1)
         self.assertEqual(oai_payload["max_completion_tokens"], 1024)
         self.assertNotIn("max_tokens", oai_payload)
+
+        # The Responses API path (GPT-5.6+ with tools) carries it too.
+        resp_payload = build_responses_payload(opening, oai_opts, stream=False)
+        self.assertEqual(resp_payload["prompt_cache_key"], key1)
+
+        # Single-shot completions opt out of caching: no key for anyone.
+        for model in ("gpt-4.1", "grok-4.7"):
+            no_cache = self._opts(model, messages=opening, enable_prompt_cache=False)
+            self.assertIsNone(no_cache.prompt_cache_key)
+            self.assertNotIn(
+                "prompt_cache_key", build_chat_payload(opening, no_cache, stream=False)
+            )
+
+        # Providers outside PROMPT_CACHE_KEY_PROVIDERS never get one.
+        other = self._opts("aion-3.5", messages=opening, enable_prompt_cache=True)
+        self.assertIsNone(other.prompt_cache_key)
 
     def test_o3_maps_system_role_to_developer(self):
         msgs = [

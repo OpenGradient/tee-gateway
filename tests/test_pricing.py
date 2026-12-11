@@ -807,14 +807,21 @@ class TestModelRegistry(unittest.TestCase):
             get_model_config("hermes-4-405b"),
         )
 
-    def test_hy3_resolves(self):
-        cfg = get_model_config("hy3")
+    def test_hy4_flash_resolves(self):
+        cfg = get_model_config("hy4-flash")
         self.assertEqual(cfg.provider, "openrouter")
-        self.assertEqual(cfg.api_name, "tencent/hy3")
-        self.assertEqual(cfg.input_price_usd, Decimal("0.000000132"))
-        self.assertEqual(cfg.output_price_usd, Decimal("0.000000528"))
-        self.assertEqual(cfg, get_model_config("tencent/hy3"))
-        self.assertEqual(cfg, get_model_config("tencent/hy3:floor"))
+        self.assertEqual(cfg.api_name, "tencent/hy4-flash")
+        self.assertEqual(cfg.input_price_usd, Decimal("0.00000007"))
+        self.assertEqual(cfg.output_price_usd, Decimal("0.000000281"))
+        self.assertEqual(cfg.cache_read_price_usd, Decimal("0.000000003"))
+        self.assertEqual(cfg, get_model_config("tencent/hy4-flash"))
+
+    def test_hy3_names_resolve_to_hy4_flash(self):
+        # OpenRouter no longer serves Hy3 (404 "no provider serves this model
+        # anymore"); its names route to Hy4 Flash so older clients keep working.
+        for alias in ("hy3", "tencent/hy3", "tencent/hy3:floor"):
+            with self.subTest(alias=alias):
+                self.assertEqual(get_model_config(alias), get_model_config("hy4-flash"))
 
     def test_kimi_k3_1_pro_abliterated_resolves(self):
         cfg = get_model_config("kimi-k3.1-pro-abliterated")
@@ -906,14 +913,17 @@ class TestModelRegistry(unittest.TestCase):
             with self.subTest(alias=alias):
                 self.assertEqual(cfg, get_model_config(alias))
 
-    def test_hy4_preview_resolves(self):
-        cfg = get_model_config("hy4-preview")
+    def test_hy4_resolves(self):
+        cfg = get_model_config("hy4")
         self.assertEqual(cfg.provider, "openrouter")
-        self.assertEqual(cfg.api_name, "tencent/hy4-preview")
+        self.assertEqual(cfg.api_name, "tencent/hy4")
         self.assertEqual(cfg.input_price_usd, Decimal("0.000000834"))
         self.assertEqual(cfg.output_price_usd, Decimal("0.000002501"))
-        self.assertEqual(cfg, get_model_config("hy4"))
-        self.assertEqual(cfg, get_model_config("tencent/hy4-preview"))
+        self.assertEqual(cfg.cache_read_price_usd, Decimal("0.000000042"))
+        # Hy4 Preview has no OpenRouter endpoints left; its names route to Hy4.
+        for alias in ("tencent/hy4", "hy4-preview", "tencent/hy4-preview"):
+            with self.subTest(alias=alias):
+                self.assertEqual(cfg, get_model_config(alias))
 
     # ── Z.ai (Model API) ───────────────────────────────────────────────────
 
@@ -1513,12 +1523,11 @@ class TestCalculateSessionCostOPG(unittest.TestCase):
 
     # ── OpenRouter ─────────────────────────────────────────────────────────
 
-    def test_hy3_cost(self):
-        # 1000*0.000000132 + 500*0.000000528 = 0.000132 + 0.000264 = 0.000396 USD
-        self.assertEqual(
-            self._calc("hy3", 1000, 500),
-            396_000_000_000_000,
-        )
+    def test_hy4_flash_cost(self):
+        cost = self._calc("hy4-flash", 1000, 500)
+        self.assertEqual(cost, _expected_cost_opg("hy4-flash", 1000, 500))
+        # 1000*0.00000007 + 500*0.000000281 = 0.00007 + 0.0001405 = 0.0002105 USD
+        self.assertEqual(cost, 210_500_000_000_000)
 
     def test_abliterated_large_v2_cost(self):
         # 1000*0.000003 + 500*0.000005 = 0.003 + 0.0025 = 0.0055 USD
@@ -1579,9 +1588,10 @@ class TestCalculateSessionCostOPG(unittest.TestCase):
         # 1000*0.000001 + 500*0.000003 = 0.001 + 0.0015 = 0.0025 USD
         self.assertEqual(cost, 2_500_000_000_000_000)
 
-    def test_hy4_preview_cost(self):
+    def test_hy4_cost(self):
+        # 1000*0.000000834 + 500*0.000002501 = 0.000834 + 0.0012505 = 0.0020845 USD
         self.assertEqual(
-            self._calc("hy4-preview", 1000, 500),
+            self._calc("hy4", 1000, 500),
             2_084_500_000_000_000,
         )
 

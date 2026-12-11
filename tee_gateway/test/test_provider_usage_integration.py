@@ -67,7 +67,7 @@ PROVIDER_SMOKE_MODELS = (
     _ProviderCase("Google", "gemini-3.5-flash-lite", "GOOGLE_API_KEY"),
     _ProviderCase("xAI", "grok-4.3", "XAI_API_KEY"),
     _ProviderCase("ByteDance", "deepseek-v4-flash", "ARK_API_KEY"),
-    _ProviderCase("OpenRouter", "hy3", "OPENROUTER_API_KEY"),
+    _ProviderCase("OpenRouter", "hy4-flash", "OPENROUTER_API_KEY"),
     _ProviderCase("Z.ai", "glm-5.2", "ZAI_API_KEY"),
     _ProviderCase(
         "abliteration.ai", "abliterated-model-large-v2", "ABLITERATION_API_KEY"
@@ -83,7 +83,7 @@ NEW_CHAT_MODELS = (
     _ProviderCase("Google", "gemini-3.8-flash", "GOOGLE_API_KEY"),
     _ProviderCase("xAI", "grok-4.5", "XAI_API_KEY"),
     _ProviderCase("ByteDance", "seed-2.0-lite", "ARK_API_KEY"),
-    _ProviderCase("OpenRouter", "hy3", "OPENROUTER_API_KEY"),
+    _ProviderCase("OpenRouter", "hy4-flash", "OPENROUTER_API_KEY"),
 )
 
 IMAGE_MODELS = (
@@ -544,7 +544,7 @@ class TestLiveProviderUsageBilling(unittest.TestCase):
         all_cases = (
             ("x-ai", "grok-4.3", "XAI_API_KEY", True),
             ("openrouter", "ergo-1.0", "OPENROUTER_API_KEY", True),
-            ("openrouter", "hy3", "OPENROUTER_API_KEY", False),
+            ("openrouter", "hy4-flash", "OPENROUTER_API_KEY", False),
         )
         cases = [c for c in all_cases if _has_key(c[2])]
         if not cases:

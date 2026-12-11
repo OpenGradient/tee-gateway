@@ -159,7 +159,7 @@ prefixes determine routing:
 - **Google**: gemini-4-neon, gemini-4-hydrogen, gemini-4-carbon, gemini-4-argon, gemini-3.8-flash, gemini-3.7-flash, gemini-3.6-flash, gemini-3.5-flash, gemini-3.5-flash-lite, gemini-2.5-flash, gemini-2.5-flash-lite, gemini-2.5-pro, gemini-3-flash-preview, gemini-3.1-pro-preview; image generation: gemini-nano-banana-3, gemini-2.5-flash-image, gemini-3.1-flash-image, gemini-nano-banana-2.1
 - **xAI**: grok-4.7, grok-4.6, grok-4.5, grok-4.3, grok-4.20-reasoning, grok-4.20-non-reasoning; image generation: grok-2-image, grok-imagine-image-2.0
 - **ByteDance** (BytePlus ModelArk, OpenAI-compatible, ap-southeast): seed-1.6, seed-1.8, seed-2.0-lite, deepseek-v4-flash, glm-5.2 (Z.ai's model served via a ModelArk deployment endpoint); image generation: seedream-5.5, seedream-4.0, seedream-5.0-lite, seedance-4.5, seedance-5.0
-- **OpenRouter** (OpenAI-compatible): ergo-1.0 (pinned to Amazon Bedrock), aion-3.5, deepseek-v4-pro (pinned to Relace), hy4-preview, hermes-4-405b, hy3
+- **OpenRouter** (OpenAI-compatible): ergo-1.0 (pinned to Amazon Bedrock), aion-3.5, deepseek-v4-pro (pinned to Relace), hy4-flash, hy4, hermes-4-405b
 - **abliteration.ai** (OpenAI-compatible): abliterated-model-large-v2
 - **Moonshot AI** (Kimi API, OpenAI-compatible, api.moonshot.ai): no models registered; the client stays wired. kimi-k3.1-pro now resolves to the abliterated model on Refuseless (below)
 - **NEAR AI** (NEAR AI Cloud, OpenAI-compatible, cloud-api.near.ai): deepseek-v4.1-flash-abliterated
@@ -184,7 +184,10 @@ provider actually bills, not at its pre-retirement rate:
 
 A model the provider does not serve at all is removed outright rather than
 repriced — no request to it can succeed. `hermes-4-70b` went this way when
-OpenRouter delisted it. For OpenRouter models, `openrouter.ai/api/v1/models`
+OpenRouter delisted it. When a successor exists, the dead
+model's names can resolve to it instead: `hy3` routes to `hy4-flash` and
+`hy4-preview` to `hy4`, so threads and installed clients that saved the old
+id keep working at the successor's price. For OpenRouter models, `openrouter.ai/api/v1/models`
 is authoritative for availability as well as price; a pricing page keeps
 quoting a rate after the endpoints are gone.
 

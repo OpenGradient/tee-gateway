@@ -541,6 +541,23 @@ class SupportedModel(Enum):
         cache_write_price_usd=Decimal("0.00000025"),
         responses_api_for_tools=True,
     )
+    # GPT-6.3 Astra (released 2026-12-11) — point release of GPT-6.2 Astra at
+    # the same price: $8/$40 per MTok, cached input $0.40 (0.05x), 30-minute
+    # cache write $10 (1.25x) (OpenAI model page, standard tier, <=272K input).
+    # 1.05M context window. Same reasoning_effort/function-tools conflict on
+    # Chat Completions as the rest of the GPT-6 family, so tools go through the
+    # Responses API. OpenAI's model page does not say whether `temperature` is
+    # accepted; every earlier GPT-6 model rejects it, so supports_temperature=False.
+    GPT_6_3_ASTRA = ModelConfig(
+        provider="openai",
+        api_name="gpt-6.3-astra",
+        input_price_usd=Decimal("0.000008"),
+        output_price_usd=Decimal("0.00004"),
+        cache_read_price_usd=Decimal("0.0000004"),
+        cache_write_price_usd=Decimal("0.00001"),
+        responses_api_for_tools=True,
+        supports_temperature=False,
+    )
     # GPT-6.2 Astra and GPT-6.2 Sol (released 2026-11-17) — point releases of
     # GPT-6 Astra and GPT-6 Sol that finish tasks in fewer output tokens.
     # Astra is $8/$40 per MTok (20% under GPT-6 Astra's $10/$50); Sol keeps
@@ -1796,6 +1813,8 @@ _MODEL_LOOKUP: dict[str, SupportedModel] = {
     "gpt-5.6-sol": SupportedModel.GPT_5_6_SOL,
     "gpt-5.6-terra": SupportedModel.GPT_5_6_TERRA,
     "gpt-5.6-luna": SupportedModel.GPT_5_6_LUNA,
+    "gpt-6.3-astra": SupportedModel.GPT_6_3_ASTRA,
+    "gpt-6-3-astra": SupportedModel.GPT_6_3_ASTRA,
     "gpt-6.2-astra": SupportedModel.GPT_6_2_ASTRA,
     "gpt-6-2-astra": SupportedModel.GPT_6_2_ASTRA,
     "gpt-6.2-sol": SupportedModel.GPT_6_2_SOL,

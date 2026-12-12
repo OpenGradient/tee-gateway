@@ -154,7 +154,7 @@ does not affect the measurements.
 
 `model_registry.py` is the source of truth; this list mirrors it. Model name
 prefixes determine routing:
-- **OpenAI**: gpt-6.2-astra, gpt-6.2-sol, gpt-6-sol, gpt-6-luna, gpt-6-astra, gpt-4.1, gpt-4.1-mini, gpt-5, gpt-5-mini, gpt-5.2, gpt-5.4, gpt-5.4-mini, gpt-5.4-nano, gpt-5.5, gpt-5.6-sol/terra/luna, o3; image generation: gpt-image-2.5-flare, gpt-image-2.5-sunburst, gpt-image-2
+- **OpenAI**: gpt-6.3-astra, gpt-6.2-astra, gpt-6.2-sol, gpt-6-sol, gpt-6-luna, gpt-6-astra, gpt-4.1, gpt-4.1-mini, gpt-5, gpt-5-mini, gpt-5.2, gpt-5.4, gpt-5.4-mini, gpt-5.4-nano, gpt-5.5, gpt-5.6-sol/terra/luna, o3; image generation: gpt-image-2.5-flare, gpt-image-2.5-sunburst, gpt-image-2
 - **Anthropic**: claude-sonnet-4-5/4-6, claude-sonnet-5, claude-sonnet-5-5, claude-haiku-5-5, claude-haiku-4-5, claude-opus-4-5/4-6/4-7/4-8, claude-opus-5, claude-opus-5-5, claude-fable-5, claude-fable-5-1, claude-fable-5-2
 - **Google**: gemini-4-neon, gemini-4-hydrogen, gemini-4-carbon, gemini-4-argon, gemini-3.8-flash, gemini-3.7-flash, gemini-3.6-flash, gemini-3.5-flash, gemini-3.5-flash-lite, gemini-2.5-flash, gemini-2.5-flash-lite, gemini-2.5-pro, gemini-3-flash-preview, gemini-3.1-pro-preview; image generation: gemini-nano-banana-3, gemini-2.5-flash-image, gemini-3.1-flash-image, gemini-nano-banana-2.1
 - **xAI**: grok-4.7, grok-4.6, grok-4.5, grok-4.3, grok-4.20-reasoning, grok-4.20-non-reasoning; image generation: grok-2-image, grok-imagine-image-2.0
@@ -269,7 +269,7 @@ does:
   (`cached_tokens`, plus `cache_write_tokens` when nonzero), present only
   when the provider cached something.
 - Cache prices are registered for the Claude, xAI, OpenRouter and current
-  OpenAI models. OpenAI reads are 0.1x input (0.05x on GPT-6.2); from
+  OpenAI models. OpenAI reads are 0.1x input (0.05x on GPT-6.2 and GPT-6.3 Astra); from
   GPT-5.6 on a write costs 1.25x input (the default 30-minute lifetime),
   earlier GPT models charge no write premium. gpt-5, gpt-5-mini, o3 and the
   retired gpt-4.1-nano/o4-mini have no published cache rate. Gemini and

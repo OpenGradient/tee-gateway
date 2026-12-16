@@ -342,7 +342,7 @@ def _clamp_int(value: Any, default: int, low: int, high: int) -> int:
         return default
     try:
         parsed = int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return default
     return max(low, min(high, parsed))
 

@@ -1010,6 +1010,44 @@ class TestModelRegistry(unittest.TestCase):
                     get_model_config(alias), get_model_config("qwen-image-3.0-pro")
                 )
 
+    def test_muse_image_2_resolves(self):
+        cfg = get_model_config("muse-image-2")
+        self.assertEqual(cfg.provider, "wavespeed")
+        self.assertEqual(cfg.api_name, "meta/muse-image-2/text-to-image")
+        self.assertEqual(cfg.image_edit_model, "meta/muse-image-2/edit")
+        self.assertTrue(cfg.image_generation)
+        # WaveSpeed's model pages: a flat $0.011 per image at 1k or 2k,
+        # input images not billed.
+        self.assertEqual(cfg.per_image_price_usd, Decimal("0.011"))
+        self.assertFalse(cfg.per_reference_image_price_usd)
+        self.assertEqual(cfg.image_default_resolution, "2K")
+        self.assertEqual(
+            {
+                k: (t.per_image_price_usd, dict(t.extra_params))
+                for k, t in cfg.image_resolutions.items()
+            },
+            {
+                "1K": (Decimal("0.011"), {"resolution": "1k"}),
+                "2K": (Decimal("0.011"), {"resolution": "2k"}),
+            },
+        )
+        self.assertEqual(dict(cfg.image_extra_params), {"output_format": "png"})
+        self.assertEqual(cfg.image_max_references, 10)
+        self.assertEqual(len(cfg.image_aspect_ratios), 11)
+
+    def test_muse_image_2_aliases_resolve(self):
+        for alias in (
+            "muse-image-2.0",
+            "muse-image-2-0",
+            "meta/muse-image-2",
+            "meta/muse-image-2/text-to-image",
+            "Muse-Image-2",
+        ):
+            with self.subTest(alias=alias):
+                self.assertEqual(
+                    get_model_config(alias), get_model_config("muse-image-2")
+                )
+
     def test_minimax_h3_image_resolves(self):
         cfg = get_model_config("minimax-h3-image")
         self.assertEqual(cfg.provider, "wavespeed")

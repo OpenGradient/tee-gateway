@@ -340,6 +340,25 @@ _WAVESPEED_QWEN_IMAGE_ASPECT_RATIOS: dict[str, str] = {
 # fifteen ratios, passed through unchanged.
 _WAVESPEED_MINIMAX_H3_ASPECT_RATIOS = _WAVESPEED_QWEN_IMAGE_ASPECT_RATIOS
 
+# Muse Image 2 on WaveSpeed (text-to-image and edit) takes eleven ratios,
+# passed through unchanged; WaveSpeed maps ratio + resolution to pixels.
+_WAVESPEED_MUSE_IMAGE_2_ASPECT_RATIOS: dict[str, str] = {
+    ratio: ratio
+    for ratio in (
+        "1:1",
+        "3:2",
+        "2:3",
+        "4:3",
+        "3:4",
+        "16:9",
+        "9:16",
+        "21:9",
+        "9:21",
+        "4:1",
+        "1:4",
+    )
+}
+
 # WaveSpeed's Krea 3 takes explicit ``width*height`` sizes (multiples of 16)
 # and bills by them: $0.03 per started megapixel (1,048,576 px) of output, and
 # the same again for each reference image. Every size in a table stays at or
@@ -540,6 +559,23 @@ class SupportedModel(Enum):
         cache_read_price_usd=Decimal("0.00000002"),
         cache_write_price_usd=Decimal("0.00000025"),
         responses_api_for_tools=True,
+    )
+    # GPT-6.3 Astra (released 2026-12-11) — point release of GPT-6.2 Astra at
+    # the same price: $8/$40 per MTok, cached input $0.40 (0.05x), 30-minute
+    # cache write $10 (1.25x) (OpenAI model page, standard tier, <=272K input).
+    # 1.05M context window. Same reasoning_effort/function-tools conflict on
+    # Chat Completions as the rest of the GPT-6 family, so tools go through the
+    # Responses API. OpenAI's model page does not say whether `temperature` is
+    # accepted; every earlier GPT-6 model rejects it, so supports_temperature=False.
+    GPT_6_3_ASTRA = ModelConfig(
+        provider="openai",
+        api_name="gpt-6.3-astra",
+        input_price_usd=Decimal("0.000008"),
+        output_price_usd=Decimal("0.00004"),
+        cache_read_price_usd=Decimal("0.0000004"),
+        cache_write_price_usd=Decimal("0.00001"),
+        responses_api_for_tools=True,
+        supports_temperature=False,
     )
     # GPT-6.2 Astra and GPT-6.2 Sol (released 2026-11-17) — point releases of
     # GPT-6 Astra and GPT-6 Sol that finish tasks in fewer output tokens.
@@ -1095,6 +1131,22 @@ class SupportedModel(Enum):
         output_price_usd=Decimal("0.0000075"),
         supports_temperature=False,
     )
+    # Gemini Helium — Google's replacement for Gemini 4 Hydrogen (paid Gemini
+    # API, stable 2026-12-18; text/image/video/audio/PDF in, text out, 1M
+    # context, thinking levels minimal..xhigh). Standard $1.50/$7.50 per MTok,
+    # the same as Hydrogen (aistudio.google.com/docs/pricing; OpenRouter's
+    # google/gemini-helium lists the same). The model page says nothing about
+    # temperature/top_p/top_k, and Gemini 4 models no longer honour them, so
+    # per the add-gateway-model rule for undocumented new models the field is
+    # omitted. Google's implicit-cache read rate ($0.075) is not registered,
+    # like the rest of the Gemini family: hits bill at the input rate.
+    GEMINI_HELIUM = ModelConfig(
+        provider="google",
+        api_name="gemini-helium",
+        input_price_usd=Decimal("0.0000015"),
+        output_price_usd=Decimal("0.0000075"),
+        supports_temperature=False,
+    )
 
     # ── xAI Grok ────────────────────────────────────────────────────────
     # Cache-read prices are the "Cached input" column of docs.x.ai/docs/models
@@ -1622,6 +1674,42 @@ class SupportedModel(Enum):
     )
 
     # ── WaveSpeed (async prediction API) ────────────────────────────────
+    # Muse Image 2 — Meta's image model (released 2026-12-16), served through
+    # WaveSpeed's `meta/muse-image-2` endpoints: text-to-image, and edit with
+    # 1-10 images in `images`. Priced from WaveSpeed's model pages: a flat
+    # $0.011 per image at 1k or 2k, "however many images you send", so input
+    # images are not billed. WaveSpeed's `resolution` field is exposed as
+    # tiers; omitted means 2K (WaveSpeed's default), which costs the same as
+    # 1K. Output is lossless PNG (WaveSpeed's default is JPEG). No seed or
+    # prompt-rewriting field is exposed on these endpoints.
+    MUSE_IMAGE_2 = ModelConfig(
+        provider="wavespeed",
+        api_name="meta/muse-image-2/text-to-image",
+        input_price_usd=Decimal("0"),
+        output_price_usd=Decimal("0"),
+        image_generation=True,
+        per_image_price_usd=Decimal("0.011"),
+        image_response_format=None,
+        image_send_n=False,
+        image_supports_reference=True,
+        image_edit_model="meta/muse-image-2/edit",
+        image_max_references=10,
+        image_extra_params={"output_format": "png"},
+        image_aspect_ratios=_WAVESPEED_MUSE_IMAGE_2_ASPECT_RATIOS,
+        image_resolutions={
+            "1K": ImageResolutionTier(
+                per_image_price_usd=Decimal("0.011"),
+                aspect_ratios=_WAVESPEED_MUSE_IMAGE_2_ASPECT_RATIOS,
+                extra_params={"resolution": "1k"},
+            ),
+            "2K": ImageResolutionTier(
+                per_image_price_usd=Decimal("0.011"),
+                aspect_ratios=_WAVESPEED_MUSE_IMAGE_2_ASPECT_RATIOS,
+                extra_params={"resolution": "2k"},
+            ),
+        },
+        image_default_resolution="2K",
+    )
     # Krea 3 — Krea's image editing model, served through WaveSpeed as two
     # model endpoints (text-to-image, and edit with 1-8 references). Every
     # request runs the quality variant ("berry", not the faster "jam") at
@@ -1796,6 +1884,8 @@ _MODEL_LOOKUP: dict[str, SupportedModel] = {
     "gpt-5.6-sol": SupportedModel.GPT_5_6_SOL,
     "gpt-5.6-terra": SupportedModel.GPT_5_6_TERRA,
     "gpt-5.6-luna": SupportedModel.GPT_5_6_LUNA,
+    "gpt-6.3-astra": SupportedModel.GPT_6_3_ASTRA,
+    "gpt-6-3-astra": SupportedModel.GPT_6_3_ASTRA,
     "gpt-6.2-astra": SupportedModel.GPT_6_2_ASTRA,
     "gpt-6-2-astra": SupportedModel.GPT_6_2_ASTRA,
     "gpt-6.2-sol": SupportedModel.GPT_6_2_SOL,
@@ -1857,6 +1947,9 @@ _MODEL_LOOKUP: dict[str, SupportedModel] = {
     "gemini-4.0-neon": SupportedModel.GEMINI_4_NEON,
     "gemini-4-hydrogen": SupportedModel.GEMINI_4_HYDROGEN,
     "gemini-4.0-hydrogen": SupportedModel.GEMINI_4_HYDROGEN,
+    "gemini-helium": SupportedModel.GEMINI_HELIUM,
+    "gemini-helium-latest": SupportedModel.GEMINI_HELIUM,
+    "google/gemini-helium": SupportedModel.GEMINI_HELIUM,
     # xAI
     "grok-4.7": SupportedModel.GROK_4_7,
     "grok-4.6": SupportedModel.GROK_4_6,
@@ -1960,6 +2053,11 @@ _MODEL_LOOKUP: dict[str, SupportedModel] = {
     "abliterated-large-v2": SupportedModel.ABLITERATED_LARGE_V2,
     "abliteration/abliterated-model-large-v2": SupportedModel.ABLITERATED_LARGE_V2,
     # WaveSpeed
+    "muse-image-2": SupportedModel.MUSE_IMAGE_2,
+    "muse-image-2.0": SupportedModel.MUSE_IMAGE_2,
+    "muse-image-2-0": SupportedModel.MUSE_IMAGE_2,
+    "meta/muse-image-2": SupportedModel.MUSE_IMAGE_2,
+    "meta/muse-image-2/text-to-image": SupportedModel.MUSE_IMAGE_2,
     "krea-3": SupportedModel.KREA_3,
     "krea-v3": SupportedModel.KREA_3,
     "krea3": SupportedModel.KREA_3,

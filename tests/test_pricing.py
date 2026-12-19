@@ -334,6 +334,16 @@ class TestModelRegistry(unittest.TestCase):
         self.assertEqual(cfg.output_price_usd, Decimal("0.00005"))
         self.assertTrue(cfg.responses_api_for_tools)
 
+    def test_gpt_6_3_astra_resolves(self):
+        cfg = get_model_config("gpt-6.3-astra")
+        self.assertEqual(cfg.provider, "openai")
+        self.assertEqual(cfg.api_name, "gpt-6.3-astra")
+        self.assertEqual(cfg.input_price_usd, Decimal("0.000008"))
+        self.assertEqual(cfg.output_price_usd, Decimal("0.00004"))
+        self.assertTrue(cfg.responses_api_for_tools)
+        self.assertFalse(cfg.supports_temperature)
+        self.assertEqual(cfg, get_model_config("gpt-6-3-astra"))
+
     def test_gpt_6_2_astra_resolves(self):
         cfg = get_model_config("gpt-6.2-astra")
         self.assertEqual(cfg.provider, "openai")
@@ -472,6 +482,15 @@ class TestModelRegistry(unittest.TestCase):
             self.assertEqual(cfg.api_name, "gemini-4-neon")
             self.assertEqual(cfg.input_price_usd, Decimal("0.000003"))
             self.assertEqual(cfg.output_price_usd, Decimal("0.000015"))
+            self.assertFalse(cfg.supports_temperature)
+
+    def test_gemini_helium_resolves(self):
+        for name in ("gemini-helium", "gemini-helium-latest", "google/gemini-helium"):
+            cfg = get_model_config(name)
+            self.assertEqual(cfg.provider, "google")
+            self.assertEqual(cfg.api_name, "gemini-helium")
+            self.assertEqual(cfg.input_price_usd, Decimal("0.0000015"))
+            self.assertEqual(cfg.output_price_usd, Decimal("0.0000075"))
             self.assertFalse(cfg.supports_temperature)
 
     def test_gemini_4_hydrogen_resolves(self):
@@ -1000,6 +1019,44 @@ class TestModelRegistry(unittest.TestCase):
                     get_model_config(alias), get_model_config("qwen-image-3.0-pro")
                 )
 
+    def test_muse_image_2_resolves(self):
+        cfg = get_model_config("muse-image-2")
+        self.assertEqual(cfg.provider, "wavespeed")
+        self.assertEqual(cfg.api_name, "meta/muse-image-2/text-to-image")
+        self.assertEqual(cfg.image_edit_model, "meta/muse-image-2/edit")
+        self.assertTrue(cfg.image_generation)
+        # WaveSpeed's model pages: a flat $0.011 per image at 1k or 2k,
+        # input images not billed.
+        self.assertEqual(cfg.per_image_price_usd, Decimal("0.011"))
+        self.assertFalse(cfg.per_reference_image_price_usd)
+        self.assertEqual(cfg.image_default_resolution, "2K")
+        self.assertEqual(
+            {
+                k: (t.per_image_price_usd, dict(t.extra_params))
+                for k, t in cfg.image_resolutions.items()
+            },
+            {
+                "1K": (Decimal("0.011"), {"resolution": "1k"}),
+                "2K": (Decimal("0.011"), {"resolution": "2k"}),
+            },
+        )
+        self.assertEqual(dict(cfg.image_extra_params), {"output_format": "png"})
+        self.assertEqual(cfg.image_max_references, 10)
+        self.assertEqual(len(cfg.image_aspect_ratios), 11)
+
+    def test_muse_image_2_aliases_resolve(self):
+        for alias in (
+            "muse-image-2.0",
+            "muse-image-2-0",
+            "meta/muse-image-2",
+            "meta/muse-image-2/text-to-image",
+            "Muse-Image-2",
+        ):
+            with self.subTest(alias=alias):
+                self.assertEqual(
+                    get_model_config(alias), get_model_config("muse-image-2")
+                )
+
     def test_minimax_h3_image_resolves(self):
         cfg = get_model_config("minimax-h3-image")
         self.assertEqual(cfg.provider, "wavespeed")
@@ -1213,6 +1270,13 @@ class TestCalculateSessionCostOPG(unittest.TestCase):
         # 1000*0.00001 + 500*0.00005 = 0.01 + 0.025 = 0.035 USD = 3.5e16 wei
         self.assertEqual(cost, 35_000_000_000_000_000)
 
+    def test_gpt_6_3_astra_cost(self):
+        cost = self._calc("gpt-6.3-astra", 1000, 500)
+        expected = _expected_cost_opg("gpt-6.3-astra", 1000, 500)
+        self.assertEqual(cost, expected)
+        # 1000*0.000008 + 500*0.00004 = 0.008 + 0.02 = 0.028 USD = 2.8e16 wei
+        self.assertEqual(cost, 28_000_000_000_000_000)
+
     def test_gpt_6_2_astra_cost(self):
         cost = self._calc("gpt-6.2-astra", 1000, 500)
         expected = _expected_cost_opg("gpt-6.2-astra", 1000, 500)
@@ -1391,6 +1455,11 @@ class TestCalculateSessionCostOPG(unittest.TestCase):
         cost = self._calc("gemini-4-neon", 1000, 500)
         self.assertEqual(cost, _expected_cost_opg("gemini-4-neon", 1000, 500))
         self.assertEqual(cost, 10_500_000_000_000_000)
+
+    def test_gemini_helium_cost(self):
+        cost = self._calc("gemini-helium", 1000, 500)
+        self.assertEqual(cost, _expected_cost_opg("gemini-helium", 1000, 500))
+        self.assertEqual(cost, 5_250_000_000_000_000)
 
     def test_gemini_4_hydrogen_cost(self):
         cost = self._calc("gemini-4-hydrogen", 1000, 500)
@@ -1715,6 +1784,7 @@ class TestPromptCacheBilling(unittest.TestCase):
             "gpt-6-astra": ("1.00", "12.50"),
             "gpt-6-sol": ("0.20", "2.50"),
             "gpt-6-luna": ("0.01", "0.125"),
+            "gpt-6.3-astra": ("0.40", "10.00"),
             "gpt-6.2-astra": ("0.40", "10.00"),
             "gpt-6.2-sol": ("0.10", "2.50"),
         }

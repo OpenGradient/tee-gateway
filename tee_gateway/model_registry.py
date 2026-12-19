@@ -1131,6 +1131,22 @@ class SupportedModel(Enum):
         output_price_usd=Decimal("0.0000075"),
         supports_temperature=False,
     )
+    # Gemini Helium — Google's replacement for Gemini 4 Hydrogen (paid Gemini
+    # API, stable 2026-12-18; text/image/video/audio/PDF in, text out, 1M
+    # context, thinking levels minimal..xhigh). Standard $1.50/$7.50 per MTok,
+    # the same as Hydrogen (aistudio.google.com/docs/pricing; OpenRouter's
+    # google/gemini-helium lists the same). The model page says nothing about
+    # temperature/top_p/top_k, and Gemini 4 models no longer honour them, so
+    # per the add-gateway-model rule for undocumented new models the field is
+    # omitted. Google's implicit-cache read rate ($0.075) is not registered,
+    # like the rest of the Gemini family: hits bill at the input rate.
+    GEMINI_HELIUM = ModelConfig(
+        provider="google",
+        api_name="gemini-helium",
+        input_price_usd=Decimal("0.0000015"),
+        output_price_usd=Decimal("0.0000075"),
+        supports_temperature=False,
+    )
 
     # ── xAI Grok ────────────────────────────────────────────────────────
     # Cache-read prices are the "Cached input" column of docs.x.ai/docs/models
@@ -1931,6 +1947,9 @@ _MODEL_LOOKUP: dict[str, SupportedModel] = {
     "gemini-4.0-neon": SupportedModel.GEMINI_4_NEON,
     "gemini-4-hydrogen": SupportedModel.GEMINI_4_HYDROGEN,
     "gemini-4.0-hydrogen": SupportedModel.GEMINI_4_HYDROGEN,
+    "gemini-helium": SupportedModel.GEMINI_HELIUM,
+    "gemini-helium-latest": SupportedModel.GEMINI_HELIUM,
+    "google/gemini-helium": SupportedModel.GEMINI_HELIUM,
     # xAI
     "grok-4.7": SupportedModel.GROK_4_7,
     "grok-4.6": SupportedModel.GROK_4_6,

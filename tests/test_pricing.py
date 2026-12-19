@@ -484,6 +484,15 @@ class TestModelRegistry(unittest.TestCase):
             self.assertEqual(cfg.output_price_usd, Decimal("0.000015"))
             self.assertFalse(cfg.supports_temperature)
 
+    def test_gemini_helium_resolves(self):
+        for name in ("gemini-helium", "gemini-helium-latest", "google/gemini-helium"):
+            cfg = get_model_config(name)
+            self.assertEqual(cfg.provider, "google")
+            self.assertEqual(cfg.api_name, "gemini-helium")
+            self.assertEqual(cfg.input_price_usd, Decimal("0.0000015"))
+            self.assertEqual(cfg.output_price_usd, Decimal("0.0000075"))
+            self.assertFalse(cfg.supports_temperature)
+
     def test_gemini_4_hydrogen_resolves(self):
         for name in ("gemini-4-hydrogen", "gemini-4.0-hydrogen"):
             cfg = get_model_config(name)
@@ -1446,6 +1455,11 @@ class TestCalculateSessionCostOPG(unittest.TestCase):
         cost = self._calc("gemini-4-neon", 1000, 500)
         self.assertEqual(cost, _expected_cost_opg("gemini-4-neon", 1000, 500))
         self.assertEqual(cost, 10_500_000_000_000_000)
+
+    def test_gemini_helium_cost(self):
+        cost = self._calc("gemini-helium", 1000, 500)
+        self.assertEqual(cost, _expected_cost_opg("gemini-helium", 1000, 500))
+        self.assertEqual(cost, 5_250_000_000_000_000)
 
     def test_gemini_4_hydrogen_cost(self):
         cost = self._calc("gemini-4-hydrogen", 1000, 500)

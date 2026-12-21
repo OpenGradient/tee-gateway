@@ -162,7 +162,7 @@ prefixes determine routing:
 - **OpenRouter** (OpenAI-compatible): ergo-1.0 (pinned to Amazon Bedrock), aion-3.5, deepseek-v4-pro (pinned to Relace), hy4-flash, hy4, hermes-4-405b
 - **abliteration.ai** (OpenAI-compatible): abliterated-model-large-v2
 - **Moonshot AI** (Kimi API, OpenAI-compatible, api.moonshot.ai): no models registered; the client stays wired. kimi-k3.1-pro now resolves to the abliterated model on Refuseless (below)
-- **NEAR AI** (NEAR AI Cloud, OpenAI-compatible, cloud-api.near.ai): deepseek-v4.1-flash-abliterated
+- **NEAR AI** (NEAR AI Cloud, OpenAI-compatible, cloud-api.near.ai): deepseek-v4.1-flash-1214-abliterated, deepseek-v4.1-flash-abliterated
 - **Refuseless** (OpenAI-compatible, api.refuseless.com): qwen4-35b-abliterated, deepseek-v4.1-flash-abliterated-fast, deepseek-v4.1-flash-abliterated-refuseless, kimi-k3.1-pro-abliterated (also answers to every stock kimi-k3.1-pro alias)
 - **Z.ai** (Model API, OpenAI-compatible): image generation: glm-image (glm-5.2 chat is routed through BytePlus ModelArk, see ByteDance above)
 - **WaveSpeed** (async prediction API): image generation: muse-image-2 (Meta's model), minimax-h3-image (MiniMax's model), krea-3 (Krea's model, always `berry` at `reasoning_level: medium`), qwen-image-3.0-pro (Alibaba's model); each is two WaveSpeed endpoints, text-to-image and edit

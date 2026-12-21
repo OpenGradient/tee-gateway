@@ -1643,6 +1643,22 @@ class SupportedModel(Enum):
     )
 
     # ── NEAR AI (NEAR AI Cloud, OpenAI-compatible) ──────────────────────
+    # DeepSeek V4.1 Flash, NEAR's 2026-12-14 snapshot with refusals removed
+    # (abliterated), listed on NEAR AI Cloud since 2026-12-17. It is the
+    # successor checkpoint of the 1017 model below, on the same vLLM serving:
+    # 1M-token context, tools, reasoning, image input. Same rate as 1017 on
+    # cloud-api.near.ai/v1/model/list: $0.30 input, $1.20 output per 1M
+    # tokens. The listing names no sampling parameters and no live request
+    # has been made against this checkpoint yet, so temperature is omitted
+    # (supports_temperature=False) per the undocumented-model rule.
+    DEEPSEEK_V4_1_FLASH_1214_ABLITERATED = ModelConfig(
+        provider="nearai",
+        api_name="deepseek-ai/DeepSeek-V4.1-Flash-1214-abliterated",
+        input_price_usd=Decimal("0.0000003"),
+        output_price_usd=Decimal("0.0000012"),
+        supports_temperature=False,
+    )
+
     # DeepSeek V4.1 Flash, NEAR's 2026-10-17 snapshot with refusals removed
     # from the weights (abliterated), served from NEAR's TEE infrastructure.
     # 1M-token context, tools, and a reasoning model (thinking arrives in
@@ -2044,6 +2060,9 @@ _MODEL_LOOKUP: dict[str, SupportedModel] = {
     "kimi-3.1-pro": SupportedModel.KIMI_K3_1_PRO_ABLITERATED,
     "moonshotai/kimi-k3.1-pro": SupportedModel.KIMI_K3_1_PRO_ABLITERATED,
     # NEAR AI
+    "deepseek-v4.1-flash-1214-abliterated": SupportedModel.DEEPSEEK_V4_1_FLASH_1214_ABLITERATED,
+    "deepseek-v4-1-flash-1214-abliterated": SupportedModel.DEEPSEEK_V4_1_FLASH_1214_ABLITERATED,
+    "deepseek-ai/deepseek-v4.1-flash-1214-abliterated": SupportedModel.DEEPSEEK_V4_1_FLASH_1214_ABLITERATED,
     "deepseek-v4.1-flash-abliterated": SupportedModel.DEEPSEEK_V4_1_FLASH_ABLITERATED,
     "deepseek-v4-1-flash-abliterated": SupportedModel.DEEPSEEK_V4_1_FLASH_ABLITERATED,
     "deepseek-v4.1-flash-1017-abliterated": SupportedModel.DEEPSEEK_V4_1_FLASH_ABLITERATED,

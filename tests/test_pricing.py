@@ -884,6 +884,22 @@ class TestModelRegistry(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(get_model_config(name), cfg)
 
+    def test_deepseek_v4_1_flash_1214_abliterated_resolves(self):
+        cfg = get_model_config("deepseek-v4.1-flash-1214-abliterated")
+        self.assertEqual(cfg.provider, "nearai")
+        self.assertEqual(
+            cfg.api_name, "deepseek-ai/DeepSeek-V4.1-Flash-1214-abliterated"
+        )
+        self.assertEqual(cfg.input_price_usd, Decimal("0.0000003"))
+        self.assertEqual(cfg.output_price_usd, Decimal("0.0000012"))
+        self.assertFalse(cfg.supports_temperature)
+        self.assertEqual(cfg, get_model_config("deepseek-v4-1-flash-1214-abliterated"))
+        self.assertEqual(
+            cfg, get_model_config("deepseek-ai/DeepSeek-V4.1-Flash-1214-abliterated")
+        )
+        # The unversioned alias stays pinned to the 1017 checkpoint.
+        self.assertNotEqual(cfg, get_model_config("deepseek-v4.1-flash-abliterated"))
+
     def test_deepseek_v4_1_flash_abliterated_resolves(self):
         cfg = get_model_config("deepseek-v4.1-flash-abliterated")
         self.assertEqual(cfg.provider, "nearai")
@@ -1455,6 +1471,14 @@ class TestCalculateSessionCostOPG(unittest.TestCase):
         cost = self._calc("gemini-4-neon", 1000, 500)
         self.assertEqual(cost, _expected_cost_opg("gemini-4-neon", 1000, 500))
         self.assertEqual(cost, 10_500_000_000_000_000)
+
+    def test_deepseek_v4_1_flash_1214_abliterated_cost(self):
+        cost = self._calc("deepseek-v4.1-flash-1214-abliterated", 1000, 500)
+        self.assertEqual(
+            cost,
+            _expected_cost_opg("deepseek-v4.1-flash-1214-abliterated", 1000, 500),
+        )
+        self.assertEqual(cost, 900_000_000_000_000)
 
     def test_gemini_helium_cost(self):
         cost = self._calc("gemini-helium", 1000, 500)

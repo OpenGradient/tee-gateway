@@ -755,7 +755,7 @@ class SupportedModel(Enum):
     # ── Anthropic ───────────────────────────────────────────────────────
     # Cache prices are the "Cache hits and refreshes" and "5m cache writes"
     # columns of platform.claude.com/docs/en/about-claude/pricing (0.1x input
-    # on most models, 0.05x on Opus/Sonnet 5.5, 0.025x on Fable 5.1/5.2;
+    # on most models, 0.05x on Opus/Sonnet 5.5 and 5.6, 0.025x on Fable 5.1/5.2;
     # writes 1.25x). The backend asks for the default 5-minute cache, so the
     # 1-hour write rate (2x) is never incurred.
     CLAUDE_SONNET_4_5 = ModelConfig(
@@ -774,7 +774,20 @@ class SupportedModel(Enum):
         cache_read_price_usd=Decimal("0.0000003"),
         cache_write_price_usd=Decimal("0.00000375"),
     )
-    # Claude Sonnet 5.5 — the current Sonnet, released 2026-09-28 at $2/$10 per
+    # Claude Sonnet 5.6 — successor to Sonnet 5.5, released 2026-12-21 at the
+    # same $2/$10 per MTok. Thinking is always on, at `medium` effort by
+    # default (5.5 defaulted to `high`); sending temperature, top_p or top_k
+    # returns HTTP 400, so supports_temperature=False.
+    CLAUDE_SONNET_5_6 = ModelConfig(
+        provider="anthropic",
+        api_name="claude-sonnet-5-6",
+        input_price_usd=Decimal("0.000002"),
+        output_price_usd=Decimal("0.00001"),
+        cache_read_price_usd=Decimal("0.0000001"),
+        cache_write_price_usd=Decimal("0.0000025"),
+        supports_temperature=False,
+    )
+    # Claude Sonnet 5.5 — released 2026-09-28 at $2/$10 per
     # MTok (below Sonnet 5's $3/$15). Adaptive thinking; setting temperature,
     # top_p or top_k to a non-default value returns HTTP 400, so
     # supports_temperature=False.
@@ -859,6 +872,21 @@ class SupportedModel(Enum):
         output_price_usd=Decimal("0.000025"),
         cache_read_price_usd=Decimal("0.0000005"),
         cache_write_price_usd=Decimal("0.00000625"),
+        supports_temperature=False,
+    )
+    # Claude Opus 5.6 — successor to Opus 5.5, released 2026-12-21 at the same
+    # $4/$20 per MTok. Thinking is always on; sending temperature, top_p or
+    # top_k returns HTTP 400, so supports_temperature=False. Unlike Opus 5.5 it
+    # is a "Covered Model", like the Fable models: Anthropic retains data for
+    # 30 days unless the organization is approved for zero retention, and
+    # answers 400 when retention is off.
+    CLAUDE_OPUS_5_6 = ModelConfig(
+        provider="anthropic",
+        api_name="claude-opus-5-6",
+        input_price_usd=Decimal("0.000004"),
+        output_price_usd=Decimal("0.00002"),
+        cache_read_price_usd=Decimal("0.0000002"),
+        cache_write_price_usd=Decimal("0.000005"),
         supports_temperature=False,
     )
     # Claude Opus 5.5 — successor to Opus 5, GA 2026-09-22. Leads on agentic
@@ -1921,6 +1949,8 @@ _MODEL_LOOKUP: dict[str, SupportedModel] = {
     # Anthropic
     "claude-sonnet-4-5": SupportedModel.CLAUDE_SONNET_4_5,
     "claude-sonnet-4-6": SupportedModel.CLAUDE_SONNET_4_6,
+    "claude-sonnet-5-6": SupportedModel.CLAUDE_SONNET_5_6,
+    "claude-sonnet-5.6": SupportedModel.CLAUDE_SONNET_5_6,
     "claude-sonnet-5-5": SupportedModel.CLAUDE_SONNET_5_5,
     "claude-sonnet-5.5": SupportedModel.CLAUDE_SONNET_5_5,
     "claude-sonnet-5": SupportedModel.CLAUDE_SONNET_5,
@@ -1932,6 +1962,8 @@ _MODEL_LOOKUP: dict[str, SupportedModel] = {
     "claude-opus-4-7": SupportedModel.CLAUDE_OPUS_4_7,
     "claude-opus-4-8": SupportedModel.CLAUDE_OPUS_4_8,
     "claude-opus-5": SupportedModel.CLAUDE_OPUS_5,
+    "claude-opus-5-6": SupportedModel.CLAUDE_OPUS_5_6,
+    "claude-opus-5.6": SupportedModel.CLAUDE_OPUS_5_6,
     "claude-opus-5-5": SupportedModel.CLAUDE_OPUS_5_5,
     "claude-opus-5.5": SupportedModel.CLAUDE_OPUS_5_5,
     "claude-fable-5": SupportedModel.CLAUDE_FABLE_5,

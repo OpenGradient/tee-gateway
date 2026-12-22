@@ -121,6 +121,19 @@ class TestModelRegistry(unittest.TestCase):
         self.assertEqual(cfg.image_output_price_usd, Decimal("0.00003"))
         self.assertFalse(cfg.supports_temperature)
 
+    def test_claude_sonnet_5_6_resolves(self):
+        cfg = get_model_config("claude-sonnet-5-6")
+        self.assertEqual(cfg.provider, "anthropic")
+        self.assertEqual(cfg.api_name, "claude-sonnet-5-6")
+        self.assertEqual(cfg.input_price_usd, Decimal("0.000002"))
+        self.assertEqual(cfg.output_price_usd, Decimal("0.00001"))
+        # 0.05x input to read the cache, 1.25x to write it
+        self.assertEqual(cfg.cache_read_price_usd, Decimal("0.0000001"))
+        self.assertEqual(cfg.cache_write_price_usd, Decimal("0.0000025"))
+        # temperature/top_p/top_k return HTTP 400
+        self.assertFalse(cfg.supports_temperature)
+        self.assertEqual(cfg, get_model_config("claude-sonnet-5.6"))
+
     def test_claude_sonnet_5_5_resolves(self):
         cfg = get_model_config("claude-sonnet-5-5")
         self.assertEqual(cfg.provider, "anthropic")
@@ -177,6 +190,19 @@ class TestModelRegistry(unittest.TestCase):
         self.assertEqual(cfg.output_price_usd, Decimal("0.000025"))
         # Adaptive-thinking-only; rejects the `temperature` field (HTTP 400)
         self.assertFalse(cfg.supports_temperature)
+
+    def test_claude_opus_5_6_resolves(self):
+        cfg = get_model_config("claude-opus-5-6")
+        self.assertEqual(cfg.provider, "anthropic")
+        self.assertEqual(cfg.api_name, "claude-opus-5-6")
+        self.assertEqual(cfg.input_price_usd, Decimal("0.000004"))
+        self.assertEqual(cfg.output_price_usd, Decimal("0.00002"))
+        # 0.05x input to read the cache, 1.25x to write it
+        self.assertEqual(cfg.cache_read_price_usd, Decimal("0.0000002"))
+        self.assertEqual(cfg.cache_write_price_usd, Decimal("0.000005"))
+        # temperature/top_p/top_k return HTTP 400
+        self.assertFalse(cfg.supports_temperature)
+        self.assertEqual(cfg, get_model_config("claude-opus-5.6"))
 
     def test_claude_opus_5_5_resolves(self):
         cfg = get_model_config("claude-opus-5-5")
@@ -1378,12 +1404,26 @@ class TestCalculateSessionCostOPG(unittest.TestCase):
         # 1000*0.0000001 + 500*0.0000005 = 0.0001 + 0.00025 = 0.00035 USD = 3.5e14 wei
         self.assertEqual(cost, 350_000_000_000_000)
 
+    def test_claude_sonnet_5_6_cost(self):
+        cost = self._calc("claude-sonnet-5-6", 1000, 500)
+        expected = _expected_cost_opg("claude-sonnet-5-6", 1000, 500)
+        self.assertEqual(cost, expected)
+        # 1000*0.000002 + 500*0.00001 = 0.007 USD = 7e15 wei
+        self.assertEqual(cost, 7_000_000_000_000_000)
+
     def test_claude_sonnet_5_5_cost(self):
         cost = self._calc("claude-sonnet-5-5", 1000, 500)
         expected = _expected_cost_opg("claude-sonnet-5-5", 1000, 500)
         self.assertEqual(cost, expected)
         # 1000*0.000002 + 500*0.00001 = 0.002 + 0.005 = 0.007 USD = 7e15 wei
         self.assertEqual(cost, 7_000_000_000_000_000)
+
+    def test_claude_opus_5_6_cost(self):
+        cost = self._calc("claude-opus-5-6", 1000, 500)
+        expected = _expected_cost_opg("claude-opus-5-6", 1000, 500)
+        self.assertEqual(cost, expected)
+        # 1000*0.000004 + 500*0.00002 = 0.014 USD = 1.4e16 wei
+        self.assertEqual(cost, 14_000_000_000_000_000)
 
     def test_claude_opus_5_5_cost(self):
         cost = self._calc("claude-opus-5-5", 1000, 500)

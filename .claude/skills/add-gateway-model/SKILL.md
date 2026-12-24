@@ -155,6 +155,17 @@ omitting a field the model would have accepted costs a sampling knob nothing
 currently varies (every client pins `temperature: 0.0`), while sending one it
 rejects costs 100% of its requests.
 
+### The live check
+
+Opening the PR runs **Check New Models (live)** (`scripts/check_new_model.py`)
+on every model the PR adds or changes: a plain reply, a streamed reply and a
+tool request for chat models, a generation and an edit for image models, with
+the billed tokens compared to the text sent and received. A model that is
+"NOT CHECKED" has no key for its provider in the repository's Actions secrets;
+don't offer it in chat-api until someone has added the key and the check has
+passed. It does not check the registry price against the provider's page; that
+is still step 2.
+
 There is also a live suite for the rare case where the docs are contradictory
 and it matters: `tee_gateway/test/test_provider_usage_integration.py` runs real
 billable requests through the chat-controller path, locally with every provider

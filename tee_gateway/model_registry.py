@@ -1562,6 +1562,20 @@ class SupportedModel(Enum):
         output_price_usd=Decimal("0.000002501"),
         cache_read_price_usd=Decimal("0.000000042"),
     )
+    # Tencent Hy4.1 Flash — successor to Hy4 Flash, released 2026-12-24 at the
+    # same price. 1M context, text+image input. Unpinned: sorted by price,
+    # Tencent's own endpoint (currently 50% off) comes first. Rates are the
+    # highest endpoint's (DeepInfra, $0.07 in / $0.281 out / $0.003 cache read
+    # per MTok, openrouter.ai/api/v1/models/tencent/hy4.1-flash/endpoints), so
+    # the fallback never under-bills. Both endpoints list temperature and
+    # `reasoning` (efforts "high" and "none"), so no overrides.
+    HY4_1_FLASH = ModelConfig(
+        provider="openrouter",
+        api_name="tencent/hy4.1-flash",
+        input_price_usd=Decimal("0.00000007"),
+        output_price_usd=Decimal("0.000000281"),
+        cache_read_price_usd=Decimal("0.000000003"),
+    )
     # Tencent Hy4 Flash — the low-cost Hy4 variant (~1/4 of the parameters),
     # released 2026-11-16, 1M context, text+image input. Replaces Hy3, which
     # OpenRouter no longer serves (404 "no provider serves this model
@@ -2060,6 +2074,9 @@ _MODEL_LOOKUP: dict[str, SupportedModel] = {
     "deepseek-v4-pro-260425": SupportedModel.DEEPSEEK_V4_PRO,
     "hermes-4-405b": SupportedModel.HERMES_4_405B,
     "nousresearch/hermes-4-405b": SupportedModel.HERMES_4_405B,
+    "hy4.1-flash": SupportedModel.HY4_1_FLASH,
+    "hy4-1-flash": SupportedModel.HY4_1_FLASH,
+    "tencent/hy4.1-flash": SupportedModel.HY4_1_FLASH,
     "hy4-flash": SupportedModel.HY4_FLASH,
     "tencent/hy4-flash": SupportedModel.HY4_FLASH,
     # OpenRouter no longer serves Hy3; its names resolve to Hy4 Flash, its

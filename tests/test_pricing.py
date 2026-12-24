@@ -852,6 +852,18 @@ class TestModelRegistry(unittest.TestCase):
             get_model_config("hermes-4-405b"),
         )
 
+    def test_hy4_1_flash_resolves(self):
+        cfg = get_model_config("hy4.1-flash")
+        self.assertEqual(cfg.provider, "openrouter")
+        self.assertEqual(cfg.api_name, "tencent/hy4.1-flash")
+        self.assertEqual(cfg.input_price_usd, Decimal("0.00000007"))
+        self.assertEqual(cfg.output_price_usd, Decimal("0.000000281"))
+        self.assertEqual(cfg.cache_read_price_usd, Decimal("0.000000003"))
+        self.assertTrue(cfg.supports_temperature)
+        for alias in ("hy4-1-flash", "tencent/hy4.1-flash"):
+            with self.subTest(alias=alias):
+                self.assertEqual(get_model_config(alias), cfg)
+
     def test_hy4_flash_resolves(self):
         cfg = get_model_config("hy4-flash")
         self.assertEqual(cfg.provider, "openrouter")
@@ -1655,6 +1667,12 @@ class TestCalculateSessionCostOPG(unittest.TestCase):
         self.assertEqual(cost, 1_550_000_000_000_000)
 
     # ── OpenRouter ─────────────────────────────────────────────────────────
+
+    def test_hy4_1_flash_cost(self):
+        cost = self._calc("hy4.1-flash", 1000, 500)
+        self.assertEqual(cost, _expected_cost_opg("hy4.1-flash", 1000, 500))
+        # 1000*0.00000007 + 500*0.000000281 = 0.00007 + 0.0001405 = 0.0002105 USD
+        self.assertEqual(cost, 210_500_000_000_000)
 
     def test_hy4_flash_cost(self):
         cost = self._calc("hy4-flash", 1000, 500)

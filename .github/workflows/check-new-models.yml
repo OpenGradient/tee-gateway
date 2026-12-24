@@ -1,0 +1,69 @@
+name: Check New Models (live)
+
+# Before a new model is offered to anyone, send it a few real requests: does it
+# work, and are the billed tokens and cost what the reply explains? See
+# scripts/check_new_model.py. Costs a few cents per model.
+#
+# On a pull request it checks the models whose registry entry the PR adds or
+# changes. Run it by hand to check any registered model by name.
+
+on:
+  pull_request:
+    paths:
+      - tee_gateway/model_registry.py
+      - scripts/check_new_model.py
+      - .github/workflows/check-new-models.yml
+  workflow_dispatch:
+    inputs:
+      models:
+        description: "Model names to check, separated by spaces"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-new-models-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    # A fork's pull request gets no secrets, so it could check nothing.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
+      XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
+      ARK_API_KEY: ${{ secrets.ARK_API_KEY }}
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY || secrets.NOUS_API_KEY }}
+      ZAI_API_KEY: ${{ secrets.ZAI_API_KEY }}
+      ABLITERATION_API_KEY: ${{ secrets.ABLITERATION_API_KEY }}
+      MOONSHOT_API_KEY: ${{ secrets.MOONSHOT_API_KEY }}
+      NEARAI_API_KEY: ${{ secrets.NEARAI_API_KEY }}
+      REFUSELESS_API_KEY: ${{ secrets.REFUSELESS_API_KEY }}
+      WAVESPEED_API_KEY: ${{ secrets.WAVESPEED_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v5
+      - name: Check the models
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          MODELS: ${{ inputs.models }}
+        run: |
+          if [ -n "$MODELS" ]; then
+            read -ra args <<< "$MODELS"
+          else
+            git show "$BASE_SHA:tee_gateway/model_registry.py" > "$RUNNER_TEMP/old_registry.py"
+            args=(--changed-since "$RUNNER_TEMP/old_registry.py")
+            # A change to the check itself is tried on one cheap chat model
+            # and one cheap image model.
+            if ! git diff --quiet "$BASE_SHA" HEAD -- scripts/check_new_model.py; then
+              args+=(hy4-flash grok-imagine-image-2.0)
+            fi
+          fi
+          uv run python scripts/check_new_model.py "${args[@]}"

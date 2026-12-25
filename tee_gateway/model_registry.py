@@ -1454,18 +1454,20 @@ class SupportedModel(Enum):
         supports_temperature=False,
         openrouter_provider="amazon-bedrock/global",
     )
-    # DeepSeek V4 Pro 0813, routed through OpenRouter, pinned to Relace
-    # (relace/fp4): $0.55 in / $2.00 out / $0.30 cache read per MTok, from
-    # openrouter.ai/api/v1/models/deepseek/deepseek-v4-pro-0813/endpoints.
-    # Together, the previous pin, no longer serves this model. OpenRouter's
+    # DeepSeek V4 Pro 0813, routed through OpenRouter, pinned to DeepInfra's
+    # standard fp8 endpoint: $1.30 in / $2.60 out / $0.10 cache read per MTok,
+    # from openrouter.ai/api/v1/models/deepseek/deepseek-v4-pro-0813/endpoints.
+    # The tag is spelled out because plain "deepinfra" also matches its flex
+    # and priority endpoints, which are priced differently. Relace and
+    # Together, the previous pins, no longer serve this model. OpenRouter's
     # usage.cost is billed when present; these rates are the fallback.
     DEEPSEEK_V4_PRO = ModelConfig(
         provider="openrouter",
         api_name="deepseek/deepseek-v4-pro-0813",
-        input_price_usd=Decimal("0.00000055"),
-        output_price_usd=Decimal("0.000002"),
-        cache_read_price_usd=Decimal("0.0000003"),
-        openrouter_provider="relace",
+        input_price_usd=Decimal("0.0000013"),
+        output_price_usd=Decimal("0.0000026"),
+        cache_read_price_usd=Decimal("0.0000001"),
+        openrouter_provider="deepinfra/fp8",
     )
     # Tencent Hy4 — the release of Hy4 Preview (2026-11-04), 1,048,576-token
     # context, text+image input. Replaces Hy4 Preview, whose OpenRouter

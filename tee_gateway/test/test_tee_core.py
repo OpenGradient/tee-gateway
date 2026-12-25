@@ -1604,13 +1604,13 @@ class TestOpenRouterProviderRouting(unittest.TestCase):
             },
         )
 
-    def test_deepseek_v4_pro_pinned_to_relace(self):
+    def test_deepseek_v4_pro_pinned_to_deepinfra(self):
         payload = self._payload("deepseek-v4-pro")
         self.assertEqual(payload["model"], "deepseek/deepseek-v4-pro-0813")
         self.assertEqual(
             payload["extra_body"],
             {
-                "provider": {"order": ["relace"], "allow_fallbacks": False},
+                "provider": {"order": ["deepinfra/fp8"], "allow_fallbacks": False},
                 "usage": {"include": True},
             },
         )
@@ -1663,7 +1663,7 @@ class TestReasoningEffortTranslation(unittest.TestCase):
         self.assertEqual(payload["extra_body"]["reasoning"], {"effort": "none"})
         self.assertEqual(
             payload["extra_body"]["provider"],
-            {"order": ["relace"], "allow_fallbacks": False},
+            {"order": ["deepinfra/fp8"], "allow_fallbacks": False},
         )
         self.assertEqual(payload["extra_body"]["usage"], {"include": True})
 

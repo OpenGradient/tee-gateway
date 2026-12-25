@@ -41,7 +41,9 @@ _O_SERIES_RE = re.compile(r"^o\d")
 
 
 def _refuseless_effort(api_name: str) -> dict[str, str]:
-    if api_name.startswith("kimi-"):
+    # Kimi K3 and GLM-5.4 always think and take only low, high and max;
+    # Refuseless answers any level a model does not list with a 400.
+    if api_name.startswith(("kimi-", "glm-")):
         return _MOONSHOT_REASONING_EFFORT
     return _NEARAI_REASONING_EFFORT
 

@@ -890,6 +890,15 @@ class TestModelRegistry(unittest.TestCase):
         self.assertEqual(cfg, get_model_config("kimi-k3-1-pro-abliterated"))
         self.assertEqual(cfg, get_model_config("moonshotai/kimi-k3.1-pro-abliterated"))
 
+    def test_glm_5_4_abliterated_resolves(self):
+        cfg = get_model_config("glm-5.4-abliterated")
+        self.assertEqual(cfg.provider, "refuseless")
+        self.assertEqual(cfg.api_name, "glm-5.4-abliterated")
+        self.assertEqual(cfg.input_price_usd, Decimal("0.0000012"))
+        self.assertEqual(cfg.output_price_usd, Decimal("0.0000022"))
+        self.assertFalse(cfg.supports_temperature)
+        self.assertEqual(cfg, get_model_config("glm-5-4-abliterated"))
+
     def test_qwen4_35b_abliterated_resolves(self):
         cfg = get_model_config("qwen4-35b-abliterated")
         self.assertEqual(cfg.provider, "refuseless")
@@ -1696,6 +1705,13 @@ class TestCalculateSessionCostOPG(unittest.TestCase):
         self.assertEqual(
             self._calc("kimi-k3.1-pro", 1000, 500),
             3_000_000_000_000_000,
+        )
+
+    def test_glm_5_4_abliterated_cost(self):
+        # 1000*0.0000012 + 500*0.0000022 = 0.0012 + 0.0011 = 0.0023 USD
+        self.assertEqual(
+            self._calc("glm-5.4-abliterated", 1000, 500),
+            2_300_000_000_000_000,
         )
 
     def test_qwen4_35b_abliterated_cost(self):

@@ -1638,6 +1638,21 @@ class SupportedModel(Enum):
     )
 
     # ── Refuseless (OpenAI-compatible) ──────────────────────────────────
+    # GLM-5.4 abliterated — Z.ai's GLM-5.4 with refusals removed from the
+    # weights, on Refuseless since 2026-12-23. 1M-token context, 131k max
+    # output, FP8. $1.20 in / $2.20 out per MTok, as refuseless.com/pricing
+    # lists it with no discount ($0.16 cached input is not modelled: cached
+    # tokens bill at the full input rate). It always thinks, at low, high or
+    # max effort. Refuseless does not say whether it takes temperature and no
+    # live request has been made yet, so it is omitted.
+    GLM_5_4_ABLITERATED = ModelConfig(
+        provider="refuseless",
+        api_name="glm-5.4-abliterated",
+        input_price_usd=Decimal("0.0000012"),
+        output_price_usd=Decimal("0.0000022"),
+        supports_temperature=False,
+    )
+
     # Qwen4 35B abliterated — open-weight Qwen4 35B with refusals removed from
     # the weights. 1M-token context, 131k max output, BF16 on Refuseless's own
     # servers. $0.05 in / $0.16 out per MTok, as refuseless.com/models lists
@@ -2095,6 +2110,8 @@ _MODEL_LOOKUP: dict[str, SupportedModel] = {
     "glm-image": SupportedModel.GLM_IMAGE,
     # Refuseless. The stock kimi-k3.1-pro names resolve to the abliterated
     # model, which replaced Moonshot's.
+    "glm-5.4-abliterated": SupportedModel.GLM_5_4_ABLITERATED,
+    "glm-5-4-abliterated": SupportedModel.GLM_5_4_ABLITERATED,
     "qwen4-35b-abliterated": SupportedModel.QWEN4_35B_ABLITERATED,
     "qwen-4-35b-abliterated": SupportedModel.QWEN4_35B_ABLITERATED,
     "deepseek-v4.1-flash-abliterated-fast": SupportedModel.DEEPSEEK_V4_1_FLASH_ABLITERATED_FAST,

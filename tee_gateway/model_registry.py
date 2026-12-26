@@ -340,6 +340,25 @@ _WAVESPEED_QWEN_IMAGE_ASPECT_RATIOS: dict[str, str] = {
 # fifteen ratios, passed through unchanged.
 _WAVESPEED_MINIMAX_H3_ASPECT_RATIOS = _WAVESPEED_QWEN_IMAGE_ASPECT_RATIOS
 
+# Muse Image 2 on WaveSpeed (text-to-image and edit) takes eleven ratios,
+# passed through unchanged; WaveSpeed maps ratio + resolution to pixels.
+_WAVESPEED_MUSE_IMAGE_2_ASPECT_RATIOS: dict[str, str] = {
+    ratio: ratio
+    for ratio in (
+        "1:1",
+        "3:2",
+        "2:3",
+        "4:3",
+        "3:4",
+        "16:9",
+        "9:16",
+        "21:9",
+        "9:21",
+        "4:1",
+        "1:4",
+    )
+}
+
 # WaveSpeed's Krea 3 takes explicit ``width*height`` sizes (multiples of 16)
 # and bills by them: $0.03 per started megapixel (1,048,576 px) of output, and
 # the same again for each reference image. Every size in a table stays at or
@@ -541,6 +560,23 @@ class SupportedModel(Enum):
         cache_write_price_usd=Decimal("0.00000025"),
         responses_api_for_tools=True,
     )
+    # GPT-6.3 Astra (released 2026-12-11) — point release of GPT-6.2 Astra at
+    # the same price: $8/$40 per MTok, cached input $0.40 (0.05x), 30-minute
+    # cache write $10 (1.25x) (OpenAI model page, standard tier, <=272K input).
+    # 1.05M context window. Same reasoning_effort/function-tools conflict on
+    # Chat Completions as the rest of the GPT-6 family, so tools go through the
+    # Responses API. OpenAI's model page does not say whether `temperature` is
+    # accepted; every earlier GPT-6 model rejects it, so supports_temperature=False.
+    GPT_6_3_ASTRA = ModelConfig(
+        provider="openai",
+        api_name="gpt-6.3-astra",
+        input_price_usd=Decimal("0.000008"),
+        output_price_usd=Decimal("0.00004"),
+        cache_read_price_usd=Decimal("0.0000004"),
+        cache_write_price_usd=Decimal("0.00001"),
+        responses_api_for_tools=True,
+        supports_temperature=False,
+    )
     # GPT-6.2 Astra and GPT-6.2 Sol (released 2026-11-17) — point releases of
     # GPT-6 Astra and GPT-6 Sol that finish tasks in fewer output tokens.
     # Astra is $8/$40 per MTok (20% under GPT-6 Astra's $10/$50); Sol keeps
@@ -719,7 +755,7 @@ class SupportedModel(Enum):
     # ── Anthropic ───────────────────────────────────────────────────────
     # Cache prices are the "Cache hits and refreshes" and "5m cache writes"
     # columns of platform.claude.com/docs/en/about-claude/pricing (0.1x input
-    # on most models, 0.05x on Opus/Sonnet 5.5, 0.025x on Fable 5.1/5.2;
+    # on most models, 0.05x on Opus/Sonnet 5.5 and 5.6, 0.025x on Fable 5.1/5.2;
     # writes 1.25x). The backend asks for the default 5-minute cache, so the
     # 1-hour write rate (2x) is never incurred.
     CLAUDE_SONNET_4_5 = ModelConfig(
@@ -738,7 +774,20 @@ class SupportedModel(Enum):
         cache_read_price_usd=Decimal("0.0000003"),
         cache_write_price_usd=Decimal("0.00000375"),
     )
-    # Claude Sonnet 5.5 — the current Sonnet, released 2026-09-28 at $2/$10 per
+    # Claude Sonnet 5.6 — successor to Sonnet 5.5, released 2026-12-21 at the
+    # same $2/$10 per MTok. Thinking is always on, at `medium` effort by
+    # default (5.5 defaulted to `high`); sending temperature, top_p or top_k
+    # returns HTTP 400, so supports_temperature=False.
+    CLAUDE_SONNET_5_6 = ModelConfig(
+        provider="anthropic",
+        api_name="claude-sonnet-5-6",
+        input_price_usd=Decimal("0.000002"),
+        output_price_usd=Decimal("0.00001"),
+        cache_read_price_usd=Decimal("0.0000001"),
+        cache_write_price_usd=Decimal("0.0000025"),
+        supports_temperature=False,
+    )
+    # Claude Sonnet 5.5 — released 2026-09-28 at $2/$10 per
     # MTok (below Sonnet 5's $3/$15). Adaptive thinking; setting temperature,
     # top_p or top_k to a non-default value returns HTTP 400, so
     # supports_temperature=False.
@@ -823,6 +872,21 @@ class SupportedModel(Enum):
         output_price_usd=Decimal("0.000025"),
         cache_read_price_usd=Decimal("0.0000005"),
         cache_write_price_usd=Decimal("0.00000625"),
+        supports_temperature=False,
+    )
+    # Claude Opus 5.6 — successor to Opus 5.5, released 2026-12-21 at the same
+    # $4/$20 per MTok. Thinking is always on; sending temperature, top_p or
+    # top_k returns HTTP 400, so supports_temperature=False. Unlike Opus 5.5 it
+    # is a "Covered Model", like the Fable models: Anthropic retains data for
+    # 30 days unless the organization is approved for zero retention, and
+    # answers 400 when retention is off.
+    CLAUDE_OPUS_5_6 = ModelConfig(
+        provider="anthropic",
+        api_name="claude-opus-5-6",
+        input_price_usd=Decimal("0.000004"),
+        output_price_usd=Decimal("0.00002"),
+        cache_read_price_usd=Decimal("0.0000002"),
+        cache_write_price_usd=Decimal("0.000005"),
         supports_temperature=False,
     )
     # Claude Opus 5.5 — successor to Opus 5, GA 2026-09-22. Leads on agentic
@@ -1091,6 +1155,22 @@ class SupportedModel(Enum):
     GEMINI_4_HYDROGEN = ModelConfig(
         provider="google",
         api_name="gemini-4-hydrogen",
+        input_price_usd=Decimal("0.0000015"),
+        output_price_usd=Decimal("0.0000075"),
+        supports_temperature=False,
+    )
+    # Gemini Helium — Google's replacement for Gemini 4 Hydrogen (paid Gemini
+    # API, stable 2026-12-18; text/image/video/audio/PDF in, text out, 1M
+    # context, thinking levels minimal..xhigh). Standard $1.50/$7.50 per MTok,
+    # the same as Hydrogen (aistudio.google.com/docs/pricing; OpenRouter's
+    # google/gemini-helium lists the same). The model page says nothing about
+    # temperature/top_p/top_k, and Gemini 4 models no longer honour them, so
+    # per the add-gateway-model rule for undocumented new models the field is
+    # omitted. Google's implicit-cache read rate ($0.075) is not registered,
+    # like the rest of the Gemini family: hits bill at the input rate.
+    GEMINI_HELIUM = ModelConfig(
+        provider="google",
+        api_name="gemini-helium",
         input_price_usd=Decimal("0.0000015"),
         output_price_usd=Decimal("0.0000075"),
         supports_temperature=False,
@@ -1425,6 +1505,24 @@ class SupportedModel(Enum):
     # openrouter.ai/api/v1/models/<id>/endpoints (the pinned endpoint's, where
     # one is pinned). None of these endpoints lists an ``input_cache_write``
     # price: they cache automatically and bill a write as ordinary input.
+    # Moonshot Kimi K3.2 Flash — Moonshot's first Flash model, on OpenRouter
+    # since 2026-12-25. 1M context, text+image+video input. OpenRouter rather
+    # than the wired Moonshot client because Moonshot's own API is still
+    # sales-gated for this model. Moonshot is its only OpenRouter host, so
+    # there is nothing to pin; pin it if more hosts appear once the weights are
+    # out. Rate: openrouter.ai/api/v1/models/moonshotai/kimi-k3.2-flash/
+    # endpoints, the same as Moonshot's list price. Moonshot fixes temperature,
+    # top_p, n and the penalties and wants them omitted (platform.kimi.ai/docs/
+    # guide/kimi-k3-2-flash-quickstart), although OpenRouter lists temperature
+    # as supported, so supports_temperature=False.
+    KIMI_K3_2_FLASH = ModelConfig(
+        provider="openrouter",
+        api_name="moonshotai/kimi-k3.2-flash",
+        input_price_usd=Decimal("0.0000003"),
+        output_price_usd=Decimal("0.0000012"),
+        cache_read_price_usd=Decimal("0.000000006"),
+        supports_temperature=False,
+    )
     # AionLabs Aion 3.5 — multi-model roleplay/storytelling system built on
     # GLM, released 2026-09-23, 262K context. AionLabs is its only OpenRouter
     # provider, so there is nothing to pin. Rate from openrouter.ai/api/v1/
@@ -1481,6 +1579,20 @@ class SupportedModel(Enum):
         input_price_usd=Decimal("0.000000834"),
         output_price_usd=Decimal("0.000002501"),
         cache_read_price_usd=Decimal("0.000000042"),
+    )
+    # Tencent Hy4.1 Flash — successor to Hy4 Flash, released 2026-12-24 at the
+    # same price. 1M context, text+image input. Unpinned: sorted by price,
+    # Tencent's own endpoint (currently 50% off) comes first. Rates are the
+    # highest endpoint's (DeepInfra, $0.07 in / $0.281 out / $0.003 cache read
+    # per MTok, openrouter.ai/api/v1/models/tencent/hy4.1-flash/endpoints), so
+    # the fallback never under-bills. Both endpoints list temperature and
+    # `reasoning` (efforts "high" and "none"), so no overrides.
+    HY4_1_FLASH = ModelConfig(
+        provider="openrouter",
+        api_name="tencent/hy4.1-flash",
+        input_price_usd=Decimal("0.00000007"),
+        output_price_usd=Decimal("0.000000281"),
+        cache_read_price_usd=Decimal("0.000000003"),
     )
     # Tencent Hy4 Flash — the low-cost Hy4 variant (~1/4 of the parameters),
     # released 2026-11-16, 1M context, text+image input. Replaces Hy3, which
@@ -1544,6 +1656,21 @@ class SupportedModel(Enum):
     )
 
     # ── Refuseless (OpenAI-compatible) ──────────────────────────────────
+    # GLM-5.4 abliterated — Z.ai's GLM-5.4 with refusals removed from the
+    # weights, on Refuseless since 2026-12-23. 1M-token context, 131k max
+    # output, FP8. $1.20 in / $2.20 out per MTok, as refuseless.com/pricing
+    # lists it with no discount ($0.16 cached input is not modelled: cached
+    # tokens bill at the full input rate). It always thinks, at low, high or
+    # max effort. Refuseless does not say whether it takes temperature and no
+    # live request has been made yet, so it is omitted.
+    GLM_5_4_ABLITERATED = ModelConfig(
+        provider="refuseless",
+        api_name="glm-5.4-abliterated",
+        input_price_usd=Decimal("0.0000012"),
+        output_price_usd=Decimal("0.0000022"),
+        supports_temperature=False,
+    )
+
     # Qwen4 35B abliterated — open-weight Qwen4 35B with refusals removed from
     # the weights. 1M-token context, 131k max output, BF16 on Refuseless's own
     # servers. $0.05 in / $0.16 out per MTok, as refuseless.com/models lists
@@ -1591,6 +1718,22 @@ class SupportedModel(Enum):
     )
 
     # ── NEAR AI (NEAR AI Cloud, OpenAI-compatible) ──────────────────────
+    # DeepSeek V4.1 Flash, NEAR's 2026-12-14 snapshot with refusals removed
+    # (abliterated), listed on NEAR AI Cloud since 2026-12-17. It is the
+    # successor checkpoint of the 1017 model below, on the same vLLM serving:
+    # 1M-token context, tools, reasoning, image input. Same rate as 1017 on
+    # cloud-api.near.ai/v1/model/list: $0.30 input, $1.20 output per 1M
+    # tokens. The listing names no sampling parameters and no live request
+    # has been made against this checkpoint yet, so temperature is omitted
+    # (supports_temperature=False) per the undocumented-model rule.
+    DEEPSEEK_V4_1_FLASH_1214_ABLITERATED = ModelConfig(
+        provider="nearai",
+        api_name="deepseek-ai/DeepSeek-V4.1-Flash-1214-abliterated",
+        input_price_usd=Decimal("0.0000003"),
+        output_price_usd=Decimal("0.0000012"),
+        supports_temperature=False,
+    )
+
     # DeepSeek V4.1 Flash, NEAR's 2026-10-17 snapshot with refusals removed
     # from the weights (abliterated), served from NEAR's TEE infrastructure.
     # 1M-token context, tools, and a reasoning model (thinking arrives in
@@ -1622,6 +1765,42 @@ class SupportedModel(Enum):
     )
 
     # ── WaveSpeed (async prediction API) ────────────────────────────────
+    # Muse Image 2 — Meta's image model (released 2026-12-16), served through
+    # WaveSpeed's `meta/muse-image-2` endpoints: text-to-image, and edit with
+    # 1-10 images in `images`. Priced from WaveSpeed's model pages: a flat
+    # $0.011 per image at 1k or 2k, "however many images you send", so input
+    # images are not billed. WaveSpeed's `resolution` field is exposed as
+    # tiers; omitted means 2K (WaveSpeed's default), which costs the same as
+    # 1K. Output is lossless PNG (WaveSpeed's default is JPEG). No seed or
+    # prompt-rewriting field is exposed on these endpoints.
+    MUSE_IMAGE_2 = ModelConfig(
+        provider="wavespeed",
+        api_name="meta/muse-image-2/text-to-image",
+        input_price_usd=Decimal("0"),
+        output_price_usd=Decimal("0"),
+        image_generation=True,
+        per_image_price_usd=Decimal("0.011"),
+        image_response_format=None,
+        image_send_n=False,
+        image_supports_reference=True,
+        image_edit_model="meta/muse-image-2/edit",
+        image_max_references=10,
+        image_extra_params={"output_format": "png"},
+        image_aspect_ratios=_WAVESPEED_MUSE_IMAGE_2_ASPECT_RATIOS,
+        image_resolutions={
+            "1K": ImageResolutionTier(
+                per_image_price_usd=Decimal("0.011"),
+                aspect_ratios=_WAVESPEED_MUSE_IMAGE_2_ASPECT_RATIOS,
+                extra_params={"resolution": "1k"},
+            ),
+            "2K": ImageResolutionTier(
+                per_image_price_usd=Decimal("0.011"),
+                aspect_ratios=_WAVESPEED_MUSE_IMAGE_2_ASPECT_RATIOS,
+                extra_params={"resolution": "2k"},
+            ),
+        },
+        image_default_resolution="2K",
+    )
     # Krea 3 — Krea's image editing model, served through WaveSpeed as two
     # model endpoints (text-to-image, and edit with 1-8 references). Every
     # request runs the quality variant ("berry", not the faster "jam") at
@@ -1796,6 +1975,8 @@ _MODEL_LOOKUP: dict[str, SupportedModel] = {
     "gpt-5.6-sol": SupportedModel.GPT_5_6_SOL,
     "gpt-5.6-terra": SupportedModel.GPT_5_6_TERRA,
     "gpt-5.6-luna": SupportedModel.GPT_5_6_LUNA,
+    "gpt-6.3-astra": SupportedModel.GPT_6_3_ASTRA,
+    "gpt-6-3-astra": SupportedModel.GPT_6_3_ASTRA,
     "gpt-6.2-astra": SupportedModel.GPT_6_2_ASTRA,
     "gpt-6-2-astra": SupportedModel.GPT_6_2_ASTRA,
     "gpt-6.2-sol": SupportedModel.GPT_6_2_SOL,
@@ -1815,6 +1996,8 @@ _MODEL_LOOKUP: dict[str, SupportedModel] = {
     # Anthropic
     "claude-sonnet-4-5": SupportedModel.CLAUDE_SONNET_4_5,
     "claude-sonnet-4-6": SupportedModel.CLAUDE_SONNET_4_6,
+    "claude-sonnet-5-6": SupportedModel.CLAUDE_SONNET_5_6,
+    "claude-sonnet-5.6": SupportedModel.CLAUDE_SONNET_5_6,
     "claude-sonnet-5-5": SupportedModel.CLAUDE_SONNET_5_5,
     "claude-sonnet-5.5": SupportedModel.CLAUDE_SONNET_5_5,
     "claude-sonnet-5": SupportedModel.CLAUDE_SONNET_5,
@@ -1826,6 +2009,8 @@ _MODEL_LOOKUP: dict[str, SupportedModel] = {
     "claude-opus-4-7": SupportedModel.CLAUDE_OPUS_4_7,
     "claude-opus-4-8": SupportedModel.CLAUDE_OPUS_4_8,
     "claude-opus-5": SupportedModel.CLAUDE_OPUS_5,
+    "claude-opus-5-6": SupportedModel.CLAUDE_OPUS_5_6,
+    "claude-opus-5.6": SupportedModel.CLAUDE_OPUS_5_6,
     "claude-opus-5-5": SupportedModel.CLAUDE_OPUS_5_5,
     "claude-opus-5.5": SupportedModel.CLAUDE_OPUS_5_5,
     "claude-fable-5": SupportedModel.CLAUDE_FABLE_5,
@@ -1857,6 +2042,9 @@ _MODEL_LOOKUP: dict[str, SupportedModel] = {
     "gemini-4.0-neon": SupportedModel.GEMINI_4_NEON,
     "gemini-4-hydrogen": SupportedModel.GEMINI_4_HYDROGEN,
     "gemini-4.0-hydrogen": SupportedModel.GEMINI_4_HYDROGEN,
+    "gemini-helium": SupportedModel.GEMINI_HELIUM,
+    "gemini-helium-latest": SupportedModel.GEMINI_HELIUM,
+    "google/gemini-helium": SupportedModel.GEMINI_HELIUM,
     # xAI
     "grok-4.7": SupportedModel.GROK_4_7,
     "grok-4.6": SupportedModel.GROK_4_6,
@@ -1905,6 +2093,9 @@ _MODEL_LOOKUP: dict[str, SupportedModel] = {
     "seedance-5.0": SupportedModel.SEEDANCE_5_0,
     "seedance-5-0": SupportedModel.SEEDANCE_5_0,
     # Routed through OpenRouter
+    "kimi-k3.2-flash": SupportedModel.KIMI_K3_2_FLASH,
+    "kimi-k3-2-flash": SupportedModel.KIMI_K3_2_FLASH,
+    "moonshotai/kimi-k3.2-flash": SupportedModel.KIMI_K3_2_FLASH,
     "aion-3.5": SupportedModel.AION_3_5,
     "aion-3-5": SupportedModel.AION_3_5,
     "aion-labs/aion-3.5": SupportedModel.AION_3_5,
@@ -1919,6 +2110,9 @@ _MODEL_LOOKUP: dict[str, SupportedModel] = {
     "deepseek-v4-pro-260425": SupportedModel.DEEPSEEK_V4_PRO,
     "hermes-4-405b": SupportedModel.HERMES_4_405B,
     "nousresearch/hermes-4-405b": SupportedModel.HERMES_4_405B,
+    "hy4.1-flash": SupportedModel.HY4_1_FLASH,
+    "hy4-1-flash": SupportedModel.HY4_1_FLASH,
+    "tencent/hy4.1-flash": SupportedModel.HY4_1_FLASH,
     "hy4-flash": SupportedModel.HY4_FLASH,
     "tencent/hy4-flash": SupportedModel.HY4_FLASH,
     # OpenRouter no longer serves Hy3; its names resolve to Hy4 Flash, its
@@ -1937,6 +2131,8 @@ _MODEL_LOOKUP: dict[str, SupportedModel] = {
     "glm-image": SupportedModel.GLM_IMAGE,
     # Refuseless. The stock kimi-k3.1-pro names resolve to the abliterated
     # model, which replaced Moonshot's.
+    "glm-5.4-abliterated": SupportedModel.GLM_5_4_ABLITERATED,
+    "glm-5-4-abliterated": SupportedModel.GLM_5_4_ABLITERATED,
     "qwen4-35b-abliterated": SupportedModel.QWEN4_35B_ABLITERATED,
     "qwen-4-35b-abliterated": SupportedModel.QWEN4_35B_ABLITERATED,
     "deepseek-v4.1-flash-abliterated-fast": SupportedModel.DEEPSEEK_V4_1_FLASH_ABLITERATED_FAST,
@@ -1951,6 +2147,9 @@ _MODEL_LOOKUP: dict[str, SupportedModel] = {
     "kimi-3.1-pro": SupportedModel.KIMI_K3_1_PRO_ABLITERATED,
     "moonshotai/kimi-k3.1-pro": SupportedModel.KIMI_K3_1_PRO_ABLITERATED,
     # NEAR AI
+    "deepseek-v4.1-flash-1214-abliterated": SupportedModel.DEEPSEEK_V4_1_FLASH_1214_ABLITERATED,
+    "deepseek-v4-1-flash-1214-abliterated": SupportedModel.DEEPSEEK_V4_1_FLASH_1214_ABLITERATED,
+    "deepseek-ai/deepseek-v4.1-flash-1214-abliterated": SupportedModel.DEEPSEEK_V4_1_FLASH_1214_ABLITERATED,
     "deepseek-v4.1-flash-abliterated": SupportedModel.DEEPSEEK_V4_1_FLASH_ABLITERATED,
     "deepseek-v4-1-flash-abliterated": SupportedModel.DEEPSEEK_V4_1_FLASH_ABLITERATED,
     "deepseek-v4.1-flash-1017-abliterated": SupportedModel.DEEPSEEK_V4_1_FLASH_ABLITERATED,
@@ -1960,6 +2159,11 @@ _MODEL_LOOKUP: dict[str, SupportedModel] = {
     "abliterated-large-v2": SupportedModel.ABLITERATED_LARGE_V2,
     "abliteration/abliterated-model-large-v2": SupportedModel.ABLITERATED_LARGE_V2,
     # WaveSpeed
+    "muse-image-2": SupportedModel.MUSE_IMAGE_2,
+    "muse-image-2.0": SupportedModel.MUSE_IMAGE_2,
+    "muse-image-2-0": SupportedModel.MUSE_IMAGE_2,
+    "meta/muse-image-2": SupportedModel.MUSE_IMAGE_2,
+    "meta/muse-image-2/text-to-image": SupportedModel.MUSE_IMAGE_2,
     "krea-3": SupportedModel.KREA_3,
     "krea-v3": SupportedModel.KREA_3,
     "krea3": SupportedModel.KREA_3,

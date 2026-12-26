@@ -121,6 +121,19 @@ class TestModelRegistry(unittest.TestCase):
         self.assertEqual(cfg.image_output_price_usd, Decimal("0.00003"))
         self.assertFalse(cfg.supports_temperature)
 
+    def test_claude_sonnet_5_6_resolves(self):
+        cfg = get_model_config("claude-sonnet-5-6")
+        self.assertEqual(cfg.provider, "anthropic")
+        self.assertEqual(cfg.api_name, "claude-sonnet-5-6")
+        self.assertEqual(cfg.input_price_usd, Decimal("0.000002"))
+        self.assertEqual(cfg.output_price_usd, Decimal("0.00001"))
+        # 0.05x input to read the cache, 1.25x to write it
+        self.assertEqual(cfg.cache_read_price_usd, Decimal("0.0000001"))
+        self.assertEqual(cfg.cache_write_price_usd, Decimal("0.0000025"))
+        # temperature/top_p/top_k return HTTP 400
+        self.assertFalse(cfg.supports_temperature)
+        self.assertEqual(cfg, get_model_config("claude-sonnet-5.6"))
+
     def test_claude_sonnet_5_5_resolves(self):
         cfg = get_model_config("claude-sonnet-5-5")
         self.assertEqual(cfg.provider, "anthropic")
@@ -177,6 +190,19 @@ class TestModelRegistry(unittest.TestCase):
         self.assertEqual(cfg.output_price_usd, Decimal("0.000025"))
         # Adaptive-thinking-only; rejects the `temperature` field (HTTP 400)
         self.assertFalse(cfg.supports_temperature)
+
+    def test_claude_opus_5_6_resolves(self):
+        cfg = get_model_config("claude-opus-5-6")
+        self.assertEqual(cfg.provider, "anthropic")
+        self.assertEqual(cfg.api_name, "claude-opus-5-6")
+        self.assertEqual(cfg.input_price_usd, Decimal("0.000004"))
+        self.assertEqual(cfg.output_price_usd, Decimal("0.00002"))
+        # 0.05x input to read the cache, 1.25x to write it
+        self.assertEqual(cfg.cache_read_price_usd, Decimal("0.0000002"))
+        self.assertEqual(cfg.cache_write_price_usd, Decimal("0.000005"))
+        # temperature/top_p/top_k return HTTP 400
+        self.assertFalse(cfg.supports_temperature)
+        self.assertEqual(cfg, get_model_config("claude-opus-5.6"))
 
     def test_claude_opus_5_5_resolves(self):
         cfg = get_model_config("claude-opus-5-5")
@@ -334,6 +360,16 @@ class TestModelRegistry(unittest.TestCase):
         self.assertEqual(cfg.output_price_usd, Decimal("0.00005"))
         self.assertTrue(cfg.responses_api_for_tools)
 
+    def test_gpt_6_3_astra_resolves(self):
+        cfg = get_model_config("gpt-6.3-astra")
+        self.assertEqual(cfg.provider, "openai")
+        self.assertEqual(cfg.api_name, "gpt-6.3-astra")
+        self.assertEqual(cfg.input_price_usd, Decimal("0.000008"))
+        self.assertEqual(cfg.output_price_usd, Decimal("0.00004"))
+        self.assertTrue(cfg.responses_api_for_tools)
+        self.assertFalse(cfg.supports_temperature)
+        self.assertEqual(cfg, get_model_config("gpt-6-3-astra"))
+
     def test_gpt_6_2_astra_resolves(self):
         cfg = get_model_config("gpt-6.2-astra")
         self.assertEqual(cfg.provider, "openai")
@@ -472,6 +508,15 @@ class TestModelRegistry(unittest.TestCase):
             self.assertEqual(cfg.api_name, "gemini-4-neon")
             self.assertEqual(cfg.input_price_usd, Decimal("0.000003"))
             self.assertEqual(cfg.output_price_usd, Decimal("0.000015"))
+            self.assertFalse(cfg.supports_temperature)
+
+    def test_gemini_helium_resolves(self):
+        for name in ("gemini-helium", "gemini-helium-latest", "google/gemini-helium"):
+            cfg = get_model_config(name)
+            self.assertEqual(cfg.provider, "google")
+            self.assertEqual(cfg.api_name, "gemini-helium")
+            self.assertEqual(cfg.input_price_usd, Decimal("0.0000015"))
+            self.assertEqual(cfg.output_price_usd, Decimal("0.0000075"))
             self.assertFalse(cfg.supports_temperature)
 
     def test_gemini_4_hydrogen_resolves(self):
@@ -807,6 +852,30 @@ class TestModelRegistry(unittest.TestCase):
             get_model_config("hermes-4-405b"),
         )
 
+    def test_kimi_k3_2_flash_resolves(self):
+        cfg = get_model_config("kimi-k3.2-flash")
+        self.assertEqual(cfg.provider, "openrouter")
+        self.assertEqual(cfg.api_name, "moonshotai/kimi-k3.2-flash")
+        self.assertEqual(cfg.input_price_usd, Decimal("0.0000003"))
+        self.assertEqual(cfg.output_price_usd, Decimal("0.0000012"))
+        self.assertEqual(cfg.cache_read_price_usd, Decimal("0.000000006"))
+        self.assertFalse(cfg.supports_temperature)
+        for alias in ("kimi-k3-2-flash", "moonshotai/kimi-k3.2-flash"):
+            with self.subTest(alias=alias):
+                self.assertEqual(get_model_config(alias), cfg)
+
+    def test_hy4_1_flash_resolves(self):
+        cfg = get_model_config("hy4.1-flash")
+        self.assertEqual(cfg.provider, "openrouter")
+        self.assertEqual(cfg.api_name, "tencent/hy4.1-flash")
+        self.assertEqual(cfg.input_price_usd, Decimal("0.00000007"))
+        self.assertEqual(cfg.output_price_usd, Decimal("0.000000281"))
+        self.assertEqual(cfg.cache_read_price_usd, Decimal("0.000000003"))
+        self.assertTrue(cfg.supports_temperature)
+        for alias in ("hy4-1-flash", "tencent/hy4.1-flash"):
+            with self.subTest(alias=alias):
+                self.assertEqual(get_model_config(alias), cfg)
+
     def test_hy4_flash_resolves(self):
         cfg = get_model_config("hy4-flash")
         self.assertEqual(cfg.provider, "openrouter")
@@ -832,6 +901,15 @@ class TestModelRegistry(unittest.TestCase):
         self.assertFalse(cfg.supports_temperature)
         self.assertEqual(cfg, get_model_config("kimi-k3-1-pro-abliterated"))
         self.assertEqual(cfg, get_model_config("moonshotai/kimi-k3.1-pro-abliterated"))
+
+    def test_glm_5_4_abliterated_resolves(self):
+        cfg = get_model_config("glm-5.4-abliterated")
+        self.assertEqual(cfg.provider, "refuseless")
+        self.assertEqual(cfg.api_name, "glm-5.4-abliterated")
+        self.assertEqual(cfg.input_price_usd, Decimal("0.0000012"))
+        self.assertEqual(cfg.output_price_usd, Decimal("0.0000022"))
+        self.assertFalse(cfg.supports_temperature)
+        self.assertEqual(cfg, get_model_config("glm-5-4-abliterated"))
 
     def test_qwen4_35b_abliterated_resolves(self):
         cfg = get_model_config("qwen4-35b-abliterated")
@@ -864,6 +942,22 @@ class TestModelRegistry(unittest.TestCase):
         ):
             with self.subTest(name=name):
                 self.assertEqual(get_model_config(name), cfg)
+
+    def test_deepseek_v4_1_flash_1214_abliterated_resolves(self):
+        cfg = get_model_config("deepseek-v4.1-flash-1214-abliterated")
+        self.assertEqual(cfg.provider, "nearai")
+        self.assertEqual(
+            cfg.api_name, "deepseek-ai/DeepSeek-V4.1-Flash-1214-abliterated"
+        )
+        self.assertEqual(cfg.input_price_usd, Decimal("0.0000003"))
+        self.assertEqual(cfg.output_price_usd, Decimal("0.0000012"))
+        self.assertFalse(cfg.supports_temperature)
+        self.assertEqual(cfg, get_model_config("deepseek-v4-1-flash-1214-abliterated"))
+        self.assertEqual(
+            cfg, get_model_config("deepseek-ai/DeepSeek-V4.1-Flash-1214-abliterated")
+        )
+        # The unversioned alias stays pinned to the 1017 checkpoint.
+        self.assertNotEqual(cfg, get_model_config("deepseek-v4.1-flash-abliterated"))
 
     def test_deepseek_v4_1_flash_abliterated_resolves(self):
         cfg = get_model_config("deepseek-v4.1-flash-abliterated")
@@ -998,6 +1092,44 @@ class TestModelRegistry(unittest.TestCase):
             with self.subTest(alias=alias):
                 self.assertEqual(
                     get_model_config(alias), get_model_config("qwen-image-3.0-pro")
+                )
+
+    def test_muse_image_2_resolves(self):
+        cfg = get_model_config("muse-image-2")
+        self.assertEqual(cfg.provider, "wavespeed")
+        self.assertEqual(cfg.api_name, "meta/muse-image-2/text-to-image")
+        self.assertEqual(cfg.image_edit_model, "meta/muse-image-2/edit")
+        self.assertTrue(cfg.image_generation)
+        # WaveSpeed's model pages: a flat $0.011 per image at 1k or 2k,
+        # input images not billed.
+        self.assertEqual(cfg.per_image_price_usd, Decimal("0.011"))
+        self.assertFalse(cfg.per_reference_image_price_usd)
+        self.assertEqual(cfg.image_default_resolution, "2K")
+        self.assertEqual(
+            {
+                k: (t.per_image_price_usd, dict(t.extra_params))
+                for k, t in cfg.image_resolutions.items()
+            },
+            {
+                "1K": (Decimal("0.011"), {"resolution": "1k"}),
+                "2K": (Decimal("0.011"), {"resolution": "2k"}),
+            },
+        )
+        self.assertEqual(dict(cfg.image_extra_params), {"output_format": "png"})
+        self.assertEqual(cfg.image_max_references, 10)
+        self.assertEqual(len(cfg.image_aspect_ratios), 11)
+
+    def test_muse_image_2_aliases_resolve(self):
+        for alias in (
+            "muse-image-2.0",
+            "muse-image-2-0",
+            "meta/muse-image-2",
+            "meta/muse-image-2/text-to-image",
+            "Muse-Image-2",
+        ):
+            with self.subTest(alias=alias):
+                self.assertEqual(
+                    get_model_config(alias), get_model_config("muse-image-2")
                 )
 
     def test_minimax_h3_image_resolves(self):
@@ -1213,6 +1345,13 @@ class TestCalculateSessionCostOPG(unittest.TestCase):
         # 1000*0.00001 + 500*0.00005 = 0.01 + 0.025 = 0.035 USD = 3.5e16 wei
         self.assertEqual(cost, 35_000_000_000_000_000)
 
+    def test_gpt_6_3_astra_cost(self):
+        cost = self._calc("gpt-6.3-astra", 1000, 500)
+        expected = _expected_cost_opg("gpt-6.3-astra", 1000, 500)
+        self.assertEqual(cost, expected)
+        # 1000*0.000008 + 500*0.00004 = 0.008 + 0.02 = 0.028 USD = 2.8e16 wei
+        self.assertEqual(cost, 28_000_000_000_000_000)
+
     def test_gpt_6_2_astra_cost(self):
         cost = self._calc("gpt-6.2-astra", 1000, 500)
         expected = _expected_cost_opg("gpt-6.2-astra", 1000, 500)
@@ -1298,12 +1437,26 @@ class TestCalculateSessionCostOPG(unittest.TestCase):
         # 1000*0.0000001 + 500*0.0000005 = 0.0001 + 0.00025 = 0.00035 USD = 3.5e14 wei
         self.assertEqual(cost, 350_000_000_000_000)
 
+    def test_claude_sonnet_5_6_cost(self):
+        cost = self._calc("claude-sonnet-5-6", 1000, 500)
+        expected = _expected_cost_opg("claude-sonnet-5-6", 1000, 500)
+        self.assertEqual(cost, expected)
+        # 1000*0.000002 + 500*0.00001 = 0.007 USD = 7e15 wei
+        self.assertEqual(cost, 7_000_000_000_000_000)
+
     def test_claude_sonnet_5_5_cost(self):
         cost = self._calc("claude-sonnet-5-5", 1000, 500)
         expected = _expected_cost_opg("claude-sonnet-5-5", 1000, 500)
         self.assertEqual(cost, expected)
         # 1000*0.000002 + 500*0.00001 = 0.002 + 0.005 = 0.007 USD = 7e15 wei
         self.assertEqual(cost, 7_000_000_000_000_000)
+
+    def test_claude_opus_5_6_cost(self):
+        cost = self._calc("claude-opus-5-6", 1000, 500)
+        expected = _expected_cost_opg("claude-opus-5-6", 1000, 500)
+        self.assertEqual(cost, expected)
+        # 1000*0.000004 + 500*0.00002 = 0.014 USD = 1.4e16 wei
+        self.assertEqual(cost, 14_000_000_000_000_000)
 
     def test_claude_opus_5_5_cost(self):
         cost = self._calc("claude-opus-5-5", 1000, 500)
@@ -1391,6 +1544,19 @@ class TestCalculateSessionCostOPG(unittest.TestCase):
         cost = self._calc("gemini-4-neon", 1000, 500)
         self.assertEqual(cost, _expected_cost_opg("gemini-4-neon", 1000, 500))
         self.assertEqual(cost, 10_500_000_000_000_000)
+
+    def test_deepseek_v4_1_flash_1214_abliterated_cost(self):
+        cost = self._calc("deepseek-v4.1-flash-1214-abliterated", 1000, 500)
+        self.assertEqual(
+            cost,
+            _expected_cost_opg("deepseek-v4.1-flash-1214-abliterated", 1000, 500),
+        )
+        self.assertEqual(cost, 900_000_000_000_000)
+
+    def test_gemini_helium_cost(self):
+        cost = self._calc("gemini-helium", 1000, 500)
+        self.assertEqual(cost, _expected_cost_opg("gemini-helium", 1000, 500))
+        self.assertEqual(cost, 5_250_000_000_000_000)
 
     def test_gemini_4_hydrogen_cost(self):
         cost = self._calc("gemini-4-hydrogen", 1000, 500)
@@ -1523,6 +1689,18 @@ class TestCalculateSessionCostOPG(unittest.TestCase):
 
     # ── OpenRouter ─────────────────────────────────────────────────────────
 
+    def test_kimi_k3_2_flash_cost(self):
+        cost = self._calc("kimi-k3.2-flash", 1000, 500)
+        self.assertEqual(cost, _expected_cost_opg("kimi-k3.2-flash", 1000, 500))
+        # 1000*0.0000003 + 500*0.0000012 = 0.0003 + 0.0006 = 0.0009 USD
+        self.assertEqual(cost, 900_000_000_000_000)
+
+    def test_hy4_1_flash_cost(self):
+        cost = self._calc("hy4.1-flash", 1000, 500)
+        self.assertEqual(cost, _expected_cost_opg("hy4.1-flash", 1000, 500))
+        # 1000*0.00000007 + 500*0.000000281 = 0.00007 + 0.0001405 = 0.0002105 USD
+        self.assertEqual(cost, 210_500_000_000_000)
+
     def test_hy4_flash_cost(self):
         cost = self._calc("hy4-flash", 1000, 500)
         self.assertEqual(cost, _expected_cost_opg("hy4-flash", 1000, 500))
@@ -1545,6 +1723,13 @@ class TestCalculateSessionCostOPG(unittest.TestCase):
         self.assertEqual(
             self._calc("kimi-k3.1-pro", 1000, 500),
             3_000_000_000_000_000,
+        )
+
+    def test_glm_5_4_abliterated_cost(self):
+        # 1000*0.0000012 + 500*0.0000022 = 0.0012 + 0.0011 = 0.0023 USD
+        self.assertEqual(
+            self._calc("glm-5.4-abliterated", 1000, 500),
+            2_300_000_000_000_000,
         )
 
     def test_qwen4_35b_abliterated_cost(self):
@@ -1715,6 +1900,7 @@ class TestPromptCacheBilling(unittest.TestCase):
             "gpt-6-astra": ("1.00", "12.50"),
             "gpt-6-sol": ("0.20", "2.50"),
             "gpt-6-luna": ("0.01", "0.125"),
+            "gpt-6.3-astra": ("0.40", "10.00"),
             "gpt-6.2-astra": ("0.40", "10.00"),
             "gpt-6.2-sol": ("0.10", "2.50"),
         }

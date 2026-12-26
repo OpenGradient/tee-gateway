@@ -33,17 +33,17 @@ The gateway solves this by running inside a hardware-isolated Nitro Enclave wher
 
 | Provider | Models |
 |----------|--------|
-| OpenAI | gpt-6.2-astra, gpt-6.2-sol, gpt-6-sol, gpt-6-luna, gpt-6-astra, gpt-4.1, gpt-4.1-mini, gpt-5, gpt-5-mini, gpt-5.2, gpt-5.4, gpt-5.5, gpt-5.6-sol, gpt-5.6-terra, gpt-5.6-luna, o3 |
-| Anthropic | claude-haiku-5-5, claude-sonnet-5-5, claude-fable-5-2, claude-fable-5-1, claude-fable-5, claude-opus-5-5, claude-opus-5, claude-opus-4-8, claude-opus-4-7, claude-opus-4-6, claude-opus-4-5, claude-sonnet-5, claude-sonnet-4-6, claude-sonnet-4-5, claude-haiku-4-5 |
-| Google | gemini-4-neon, gemini-4-hydrogen, gemini-4-carbon, gemini-4-argon, gemini-3.8-flash, gemini-3.7-flash, gemini-3.6-flash, gemini-3.5-flash, gemini-3.5-flash-lite, gemini-2.5-flash, gemini-2.5-flash-lite, gemini-2.5-pro, gemini-3-flash-preview, gemini-3.1-pro-preview |
+| OpenAI | gpt-6.3-astra, gpt-6.2-astra, gpt-6.2-sol, gpt-6-sol, gpt-6-luna, gpt-6-astra, gpt-4.1, gpt-4.1-mini, gpt-5, gpt-5-mini, gpt-5.2, gpt-5.4, gpt-5.5, gpt-5.6-sol, gpt-5.6-terra, gpt-5.6-luna, o3 |
+| Anthropic | claude-opus-5-6, claude-sonnet-5-6, claude-haiku-5-5, claude-sonnet-5-5, claude-fable-5-2, claude-fable-5-1, claude-fable-5, claude-opus-5-5, claude-opus-5, claude-opus-4-8, claude-opus-4-7, claude-opus-4-6, claude-opus-4-5, claude-sonnet-5, claude-sonnet-4-6, claude-sonnet-4-5, claude-haiku-4-5 |
+| Google | gemini-helium, gemini-4-neon, gemini-4-hydrogen, gemini-4-carbon, gemini-4-argon, gemini-3.8-flash, gemini-3.7-flash, gemini-3.6-flash, gemini-3.5-flash, gemini-3.5-flash-lite, gemini-2.5-flash, gemini-2.5-flash-lite, gemini-2.5-pro, gemini-3-flash-preview, gemini-3.1-pro-preview |
 | xAI | grok-4.7, grok-4.6, grok-4.5, grok-4.3, grok-4.20-reasoning, grok-4.20-non-reasoning |
 | ByteDance | seed-1.6, seed-1.8, seed-2.0-lite, dola-seed-2.0-mini, deepseek-v4-flash, glm-5.2 |
-| OpenRouter | ergo-1.0, aion-3.5, deepseek-v4-pro, hy4-flash, hy4, hermes-4-405b |
+| OpenRouter | kimi-k3.2-flash, hy4.1-flash, ergo-1.0, aion-3.5, deepseek-v4-pro, hy4-flash, hy4, hermes-4-405b |
 | abliteration.ai | abliterated-model-large-v2 |
-| NEAR AI | deepseek-v4.1-flash-abliterated |
-| Refuseless | qwen4-35b-abliterated, deepseek-v4.1-flash-abliterated-fast, deepseek-v4.1-flash-abliterated-refuseless, kimi-k3.1-pro-abliterated (also served for `kimi-k3.1-pro`) |
+| NEAR AI | deepseek-v4.1-flash-1214-abliterated, deepseek-v4.1-flash-abliterated |
+| Refuseless | glm-5.4-abliterated, qwen4-35b-abliterated, deepseek-v4.1-flash-abliterated-fast, deepseek-v4.1-flash-abliterated-refuseless, kimi-k3.1-pro-abliterated (also served for `kimi-k3.1-pro`) |
 
-Image generation: minimax-h3-image, krea-3 and qwen-image-3.0-pro (via WaveSpeed), gpt-image-2,
+Image generation: muse-image-2, minimax-h3-image, krea-3 and qwen-image-3.0-pro (via WaveSpeed), gpt-image-2,
 gpt-image-2.6-flare, gpt-image-2.6-sunburst, gpt-image-2.5-flare, gpt-image-2.5-sunburst, gemini-nano-banana-3,
 gemini-2.5-flash-image, gemini-nano-banana-2.1, gemini-3.1-flash-image, grok-2-image, grok-imagine-image-2.0, seedream-5.5,
 seedream-4.0, seedream-5.0-lite, seedance-4.5, seedance-5.0, glm-image.
@@ -72,7 +72,7 @@ export ABLITERATION_API_KEY=...  # abliteration.ai
 export MOONSHOT_API_KEY=...      # Moonshot AI (Kimi)
 export NEARAI_API_KEY=...        # NEAR AI Cloud
 export REFUSELESS_API_KEY=...    # Refuseless (DeepSeek V4.1 Flash fast, Kimi K3.1 Pro abliterated)
-export WAVESPEED_API_KEY=...  # WaveSpeed (minimax-h3-image, krea-3, qwen-image-3.0-pro)
+export WAVESPEED_API_KEY=...  # WaveSpeed (muse-image-2, minimax-h3-image, krea-3, qwen-image-3.0-pro)
 
 # Run server (starts the Flask/connexion app on port 8000)
 make test-local          # Werkzeug dev server (development only)

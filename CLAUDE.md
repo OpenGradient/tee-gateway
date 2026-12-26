@@ -154,18 +154,18 @@ does not affect the measurements.
 
 `model_registry.py` is the source of truth; this list mirrors it. Model name
 prefixes determine routing:
-- **OpenAI**: gpt-6.2-astra, gpt-6.2-sol, gpt-6-sol, gpt-6-luna, gpt-6-astra, gpt-4.1, gpt-4.1-mini, gpt-5, gpt-5-mini, gpt-5.2, gpt-5.4, gpt-5.4-mini, gpt-5.4-nano, gpt-5.5, gpt-5.6-sol/terra/luna, o3; image generation: gpt-image-2.5-flare, gpt-image-2.5-sunburst, gpt-image-2
-- **Anthropic**: claude-sonnet-4-5/4-6, claude-sonnet-5, claude-sonnet-5-5, claude-haiku-5-5, claude-haiku-4-5, claude-opus-4-5/4-6/4-7/4-8, claude-opus-5, claude-opus-5-5, claude-fable-5, claude-fable-5-1, claude-fable-5-2
-- **Google**: gemini-4-neon, gemini-4-hydrogen, gemini-4-carbon, gemini-4-argon, gemini-3.8-flash, gemini-3.7-flash, gemini-3.6-flash, gemini-3.5-flash, gemini-3.5-flash-lite, gemini-2.5-flash, gemini-2.5-flash-lite, gemini-2.5-pro, gemini-3-flash-preview, gemini-3.1-pro-preview; image generation: gemini-nano-banana-3, gemini-2.5-flash-image, gemini-3.1-flash-image, gemini-nano-banana-2.1
+- **OpenAI**: gpt-6.3-astra, gpt-6.2-astra, gpt-6.2-sol, gpt-6-sol, gpt-6-luna, gpt-6-astra, gpt-4.1, gpt-4.1-mini, gpt-5, gpt-5-mini, gpt-5.2, gpt-5.4, gpt-5.4-mini, gpt-5.4-nano, gpt-5.5, gpt-5.6-sol/terra/luna, o3; image generation: gpt-image-2.5-flare, gpt-image-2.5-sunburst, gpt-image-2
+- **Anthropic**: claude-opus-5-6, claude-sonnet-5-6, claude-sonnet-4-5/4-6, claude-sonnet-5, claude-sonnet-5-5, claude-haiku-5-5, claude-haiku-4-5, claude-opus-4-5/4-6/4-7/4-8, claude-opus-5, claude-opus-5-5, claude-fable-5, claude-fable-5-1, claude-fable-5-2
+- **Google**: gemini-helium, gemini-4-neon, gemini-4-hydrogen, gemini-4-carbon, gemini-4-argon, gemini-3.8-flash, gemini-3.7-flash, gemini-3.6-flash, gemini-3.5-flash, gemini-3.5-flash-lite, gemini-2.5-flash, gemini-2.5-flash-lite, gemini-2.5-pro, gemini-3-flash-preview, gemini-3.1-pro-preview; image generation: gemini-nano-banana-3, gemini-2.5-flash-image, gemini-3.1-flash-image, gemini-nano-banana-2.1
 - **xAI**: grok-4.7, grok-4.6, grok-4.5, grok-4.3, grok-4.20-reasoning, grok-4.20-non-reasoning; image generation: grok-2-image, grok-imagine-image-2.0
 - **ByteDance** (BytePlus ModelArk, OpenAI-compatible, ap-southeast): seed-1.6, seed-1.8, seed-2.0-lite, deepseek-v4-flash, glm-5.2 (Z.ai's model served via a ModelArk deployment endpoint); image generation: seedream-5.5, seedream-4.0, seedream-5.0-lite, seedance-4.5, seedance-5.0
-- **OpenRouter** (OpenAI-compatible): ergo-1.0 (pinned to Amazon Bedrock), aion-3.5, deepseek-v4-pro (pinned to Relace), hy4-flash, hy4, hermes-4-405b
+- **OpenRouter** (OpenAI-compatible): kimi-k3.2-flash, hy4.1-flash, ergo-1.0 (pinned to Amazon Bedrock), aion-3.5, deepseek-v4-pro (pinned to Relace), hy4-flash, hy4, hermes-4-405b
 - **abliteration.ai** (OpenAI-compatible): abliterated-model-large-v2
-- **Moonshot AI** (Kimi API, OpenAI-compatible, api.moonshot.ai): no models registered; the client stays wired. kimi-k3.1-pro now resolves to the abliterated model on Refuseless (below)
-- **NEAR AI** (NEAR AI Cloud, OpenAI-compatible, cloud-api.near.ai): deepseek-v4.1-flash-abliterated
-- **Refuseless** (OpenAI-compatible, api.refuseless.com): qwen4-35b-abliterated, deepseek-v4.1-flash-abliterated-fast, deepseek-v4.1-flash-abliterated-refuseless, kimi-k3.1-pro-abliterated (also answers to every stock kimi-k3.1-pro alias)
+- **Moonshot AI** (Kimi API, OpenAI-compatible, api.moonshot.ai): no models registered; the client stays wired. kimi-k3.2-flash goes through OpenRouter, because Moonshot's own API is still sales-gated for it. kimi-k3.1-pro now resolves to the abliterated model on Refuseless (below)
+- **NEAR AI** (NEAR AI Cloud, OpenAI-compatible, cloud-api.near.ai): deepseek-v4.1-flash-1214-abliterated, deepseek-v4.1-flash-abliterated
+- **Refuseless** (OpenAI-compatible, api.refuseless.com): glm-5.4-abliterated, qwen4-35b-abliterated, deepseek-v4.1-flash-abliterated-fast, deepseek-v4.1-flash-abliterated-refuseless, kimi-k3.1-pro-abliterated (also answers to every stock kimi-k3.1-pro alias)
 - **Z.ai** (Model API, OpenAI-compatible): image generation: glm-image (glm-5.2 chat is routed through BytePlus ModelArk, see ByteDance above)
-- **WaveSpeed** (async prediction API): image generation: minimax-h3-image (MiniMax's model), krea-3 (Krea's model, always `berry` at `reasoning_level: medium`), qwen-image-3.0-pro (Alibaba's model); each is two WaveSpeed endpoints, text-to-image and edit
+- **WaveSpeed** (async prediction API): image generation: muse-image-2 (Meta's model), minimax-h3-image (MiniMax's model), krea-3 (Krea's model, always `berry` at `reasoning_level: medium`), qwen-image-3.0-pro (Alibaba's model); each is two WaveSpeed endpoints, text-to-image and edit
 
 Models kept registered but no longer offered to new clients — each still
 resolves so older SDK versions keep working, and each is priced at what the
@@ -222,10 +222,10 @@ every request used to be pinned to), Seedream 5.5 (`1.5K` $0.02 default,
 `2K` $0.035, plus $0.008 per reference image), Krea 3 (`1K` $0.03 default, `2K` $0.12,
 each reference billed at the same price as the output, per WaveSpeed's
 `$0.03 x MP x (1 + references)` formula), Qwen Image 3.0 Pro (`1K` $0.04 default,
-`2K` $0.075) and MiniMax H3 Image (`1K` $0.03, `2K` $0.03 default, `4K` $0.09)
-are the tiered models today.
+`2K` $0.075), MiniMax H3 Image (`1K` $0.03, `2K` $0.03 default, `4K` $0.09)
+and Muse Image 2 (`1K` and `2K` default, both $0.011) are the tiered models today.
 
-**WaveSpeed** (minimax-h3-image, krea-3, qwen-image-3.0-pro) is the one image provider that does not
+**WaveSpeed** (muse-image-2, minimax-h3-image, krea-3, qwen-image-3.0-pro) is the one image provider that does not
 answer in a single call. `image_generation._generate_wavespeed` submits an
 async prediction to `/{model_id}` — the `…/text-to-image` model, or the
 `…/edit` model (`image_edit_model`) when the turn carries references — then
@@ -236,13 +236,13 @@ prediction so WaveSpeed's history no longer holds the prompt or output.
 WaveSpeed takes references as URLs only: inline `data:` references are
 uploaded through its `/media/uploads` ticket (a keyless PUT to the signed
 URL, which is a credential and is never logged), plain URLs are passed
-through, and at most `image_max_references` (Qwen 3, Krea 8, MiniMax 10) are sent. Its
+through, and at most `image_max_references` (Qwen 3, Krea 8, MiniMax and Muse 10) are sent. Its
 input images are billed too — `per_reference_image_price_usd` (Qwen $0.003
-each; MiniMax $0.008; Krea per tier, at the output's price) on top of the per-image price,
+each; MiniMax $0.008; Krea per tier, at the output's price; Muse none) on top of the per-image price,
 counted from the references actually forwarded. One image per prediction; `n`
 is ignored. Every Qwen request sends `enable_prompt_expansion: false`, and
 every Krea request `model: berry` + `reasoning_level: medium`, and every
-MiniMax request `output_format: png` (`image_extra_params`).
+MiniMax and Muse request `output_format: png` (`image_extra_params`).
 
 ### Prompt caching and provider-reported billing
 
@@ -269,7 +269,7 @@ does:
   (`cached_tokens`, plus `cache_write_tokens` when nonzero), present only
   when the provider cached something.
 - Cache prices are registered for the Claude, xAI, OpenRouter and current
-  OpenAI models. OpenAI reads are 0.1x input (0.05x on GPT-6.2); from
+  OpenAI models. OpenAI reads are 0.1x input (0.05x on GPT-6.2 and GPT-6.3 Astra); from
   GPT-5.6 on a write costs 1.25x input (the default 30-minute lifetime),
   earlier GPT models charge no write premium. gpt-5, gpt-5-mini, o3 and the
   retired gpt-4.1-nano/o4-mini have no published cache rate. Gemini and

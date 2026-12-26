@@ -1505,6 +1505,24 @@ class SupportedModel(Enum):
     # openrouter.ai/api/v1/models/<id>/endpoints (the pinned endpoint's, where
     # one is pinned). None of these endpoints lists an ``input_cache_write``
     # price: they cache automatically and bill a write as ordinary input.
+    # Moonshot Kimi K3.2 Flash — Moonshot's first Flash model, on OpenRouter
+    # since 2026-12-25. 1M context, text+image+video input. OpenRouter rather
+    # than the wired Moonshot client because Moonshot's own API is still
+    # sales-gated for this model. Moonshot is its only OpenRouter host, so
+    # there is nothing to pin; pin it if more hosts appear once the weights are
+    # out. Rate: openrouter.ai/api/v1/models/moonshotai/kimi-k3.2-flash/
+    # endpoints, the same as Moonshot's list price. Moonshot fixes temperature,
+    # top_p, n and the penalties and wants them omitted (platform.kimi.ai/docs/
+    # guide/kimi-k3-2-flash-quickstart), although OpenRouter lists temperature
+    # as supported, so supports_temperature=False.
+    KIMI_K3_2_FLASH = ModelConfig(
+        provider="openrouter",
+        api_name="moonshotai/kimi-k3.2-flash",
+        input_price_usd=Decimal("0.0000003"),
+        output_price_usd=Decimal("0.0000012"),
+        cache_read_price_usd=Decimal("0.000000006"),
+        supports_temperature=False,
+    )
     # AionLabs Aion 3.5 — multi-model roleplay/storytelling system built on
     # GLM, released 2026-09-23, 262K context. AionLabs is its only OpenRouter
     # provider, so there is nothing to pin. Rate from openrouter.ai/api/v1/
@@ -2075,6 +2093,9 @@ _MODEL_LOOKUP: dict[str, SupportedModel] = {
     "seedance-5.0": SupportedModel.SEEDANCE_5_0,
     "seedance-5-0": SupportedModel.SEEDANCE_5_0,
     # Routed through OpenRouter
+    "kimi-k3.2-flash": SupportedModel.KIMI_K3_2_FLASH,
+    "kimi-k3-2-flash": SupportedModel.KIMI_K3_2_FLASH,
+    "moonshotai/kimi-k3.2-flash": SupportedModel.KIMI_K3_2_FLASH,
     "aion-3.5": SupportedModel.AION_3_5,
     "aion-3-5": SupportedModel.AION_3_5,
     "aion-labs/aion-3.5": SupportedModel.AION_3_5,

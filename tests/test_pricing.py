@@ -852,6 +852,18 @@ class TestModelRegistry(unittest.TestCase):
             get_model_config("hermes-4-405b"),
         )
 
+    def test_kimi_k3_2_flash_resolves(self):
+        cfg = get_model_config("kimi-k3.2-flash")
+        self.assertEqual(cfg.provider, "openrouter")
+        self.assertEqual(cfg.api_name, "moonshotai/kimi-k3.2-flash")
+        self.assertEqual(cfg.input_price_usd, Decimal("0.0000003"))
+        self.assertEqual(cfg.output_price_usd, Decimal("0.0000012"))
+        self.assertEqual(cfg.cache_read_price_usd, Decimal("0.000000006"))
+        self.assertFalse(cfg.supports_temperature)
+        for alias in ("kimi-k3-2-flash", "moonshotai/kimi-k3.2-flash"):
+            with self.subTest(alias=alias):
+                self.assertEqual(get_model_config(alias), cfg)
+
     def test_hy4_1_flash_resolves(self):
         cfg = get_model_config("hy4.1-flash")
         self.assertEqual(cfg.provider, "openrouter")
@@ -1676,6 +1688,12 @@ class TestCalculateSessionCostOPG(unittest.TestCase):
         self.assertEqual(cost, 1_550_000_000_000_000)
 
     # ── OpenRouter ─────────────────────────────────────────────────────────
+
+    def test_kimi_k3_2_flash_cost(self):
+        cost = self._calc("kimi-k3.2-flash", 1000, 500)
+        self.assertEqual(cost, _expected_cost_opg("kimi-k3.2-flash", 1000, 500))
+        # 1000*0.0000003 + 500*0.0000012 = 0.0003 + 0.0006 = 0.0009 USD
+        self.assertEqual(cost, 900_000_000_000_000)
 
     def test_hy4_1_flash_cost(self):
         cost = self._calc("hy4.1-flash", 1000, 500)

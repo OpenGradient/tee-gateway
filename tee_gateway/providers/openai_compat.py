@@ -40,6 +40,14 @@ _NEARAI_REASONING_EFFORT: dict[str, str] = {"medium": "high"}
 _O_SERIES_RE = re.compile(r"^o\d")
 
 
+def _openrouter_effort(api_name: str, effort: str) -> str:
+    # Kimi K3.2 Flash always thinks, and OpenRouter rejects "none" for a model
+    # whose reasoning is mandatory. "low" is its lowest level.
+    if effort == "none" and api_name.startswith("moonshotai/kimi-k3"):
+        return "low"
+    return effort
+
+
 def _refuseless_effort(api_name: str) -> dict[str, str]:
     # Kimi K3 and GLM-5.4 always think and take only low, high and max;
     # Refuseless answers any level a model does not list with a 400.
@@ -244,7 +252,7 @@ def build_chat_payload(
         # Request exact USD usage accounting (`usage.cost`) in every response.
         extra_body["usage"] = {"include": True}
         if effort is not None:
-            extra_body["reasoning"] = {"effort": effort}
+            extra_body["reasoning"] = {"effort": _openrouter_effort(api_name, effort)}
     elif provider == "moonshot":
         if effort is not None:
             payload["reasoning_effort"] = _MOONSHOT_REASONING_EFFORT.get(effort, effort)

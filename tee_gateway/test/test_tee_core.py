@@ -1684,6 +1684,16 @@ class TestReasoningEffortTranslation(unittest.TestCase):
         )
         self.assertEqual(payload["extra_body"]["usage"], {"include": True})
 
+    def test_openrouter_kimi_never_sends_none(self):
+        # K3.2 Flash always thinks; OpenRouter rejects effort "none" for it.
+        for sent, expected in (("none", "low"), ("low", "low"), ("medium", "medium")):
+            with self.subTest(sent=sent):
+                payload = self._payload("kimi-k3.2-flash", reasoning_effort=sent)
+                self.assertEqual(
+                    payload["extra_body"]["reasoning"], {"effort": expected}
+                )
+                self.assertNotIn("temperature", payload)
+
     def test_refuseless_kimi_maps_to_its_three_levels(self):
         for sent, expected in (
             ("none", "low"),

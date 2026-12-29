@@ -642,7 +642,9 @@ def stream(
                                 }
                             ]
                         )
-                elif etype == "response.completed":
+                elif etype in ("response.completed", "response.incomplete"):
+                    # A reply cut off by max_output_tokens ends with
+                    # response.incomplete; its tokens are billed all the same.
                     resp_obj = getattr(event, "response", None)
                     usage = extract_openai_usage(
                         getattr(resp_obj, "usage", None), provider=provider

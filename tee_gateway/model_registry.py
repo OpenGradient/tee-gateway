@@ -313,8 +313,8 @@ _GPT_IMAGE_ASPECT_SIZES: dict[str, str] = {
     "21:9": "1792x768",
 }
 
-# WaveSpeed's aspect_ratio enum for Qwen Image 3.0 Pro (text-to-image and edit
-# share it). WaveSpeed maps ratio + resolution tier to pixels itself, so both
+# WaveSpeed's aspect_ratio enum for Qwen Image 3.0 Pro and 3.5 (text-to-image
+# and edit share it). WaveSpeed maps ratio + resolution tier to pixels itself, so both
 # tiers use the same table and the values pass through unchanged.
 _WAVESPEED_QWEN_IMAGE_ASPECT_RATIOS: dict[str, str] = {
     ratio: ratio
@@ -1843,7 +1843,43 @@ class SupportedModel(Enum):
         },
         image_default_resolution="1K",
     )
-    # Qwen Image 3.0 Pro — Alibaba's flagship image model, served through
+    # Qwen Image 3.5 — Alibaba's successor to Qwen Image 3.0 Pro (released
+    # 2026-12-30), served through WaveSpeed's `alibaba/qwen-image-3.5`
+    # endpoints: text-to-image, and edit with 1-10 images in `images`. Priced
+    # from WaveSpeed's model pages: $0.012 per 1k image, $0.024 per 2k image,
+    # plus $0.008 per input image on edits at either tier. WaveSpeed bills by
+    # its `resolution` field, so it is exposed as tiers; omitted means 1k.
+    # `background` and `consistent_edit` are left at WaveSpeed's defaults.
+    QWEN_IMAGE_3_5 = ModelConfig(
+        provider="wavespeed",
+        api_name="alibaba/qwen-image-3.5/text-to-image",
+        input_price_usd=Decimal("0"),
+        output_price_usd=Decimal("0"),
+        image_generation=True,
+        per_image_price_usd=Decimal("0.012"),
+        image_response_format=None,
+        image_send_n=False,
+        image_supports_reference=True,
+        image_edit_model="alibaba/qwen-image-3.5/edit",
+        image_max_references=10,
+        per_reference_image_price_usd=Decimal("0.008"),
+        image_extra_params={"enable_prompt_expansion": False},
+        image_aspect_ratios=_WAVESPEED_QWEN_IMAGE_ASPECT_RATIOS,
+        image_resolutions={
+            "1K": ImageResolutionTier(
+                per_image_price_usd=Decimal("0.012"),
+                aspect_ratios=_WAVESPEED_QWEN_IMAGE_ASPECT_RATIOS,
+                extra_params={"resolution": "1k"},
+            ),
+            "2K": ImageResolutionTier(
+                per_image_price_usd=Decimal("0.024"),
+                aspect_ratios=_WAVESPEED_QWEN_IMAGE_ASPECT_RATIOS,
+                extra_params={"resolution": "2k"},
+            ),
+        },
+        image_default_resolution="1K",
+    )
+    # Qwen Image 3.0 Pro — Alibaba's previous flagship image model, served through
     # WaveSpeed rather than Alibaba Cloud Model Studio. WaveSpeed exposes it as
     # two model endpoints, text-to-image and edit (1-3 reference images), both
     # run as async predictions the gateway submits and polls (see
@@ -2169,6 +2205,10 @@ _MODEL_LOOKUP: dict[str, SupportedModel] = {
     "krea3": SupportedModel.KREA_3,
     "krea/v3": SupportedModel.KREA_3,
     "krea/v3/text-to-image": SupportedModel.KREA_3,
+    "qwen-image-3.5": SupportedModel.QWEN_IMAGE_3_5,
+    "qwen-image-3-5": SupportedModel.QWEN_IMAGE_3_5,
+    "alibaba/qwen-image-3.5": SupportedModel.QWEN_IMAGE_3_5,
+    "alibaba/qwen-image-3.5/text-to-image": SupportedModel.QWEN_IMAGE_3_5,
     "qwen-image-3.0-pro": SupportedModel.QWEN_IMAGE_3_0_PRO,
     "qwen-image-3-0-pro": SupportedModel.QWEN_IMAGE_3_0_PRO,
     "qwen-image-3-pro": SupportedModel.QWEN_IMAGE_3_0_PRO,

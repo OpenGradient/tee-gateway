@@ -35,6 +35,7 @@ SEEDREAM_5_5 = "seedream-5.5"
 GLM_IMAGE = "glm-image"
 GPT_IMAGE = "gpt-image-2"
 QWEN_IMAGE = "qwen-image-3.0-pro"
+QWEN_IMAGE_3_5 = "qwen-image-3.5"
 KREA_3 = "krea-3"
 MINIMAX_H3 = "minimax-h3-image"
 
@@ -1472,6 +1473,25 @@ class TestPerImageBilling(unittest.TestCase):
         for kwargs, expected in cases:
             with self.subTest(**kwargs):
                 cost = compute_session_cost(QWEN_IMAGE, usage, image_count=1, **kwargs)
+                self.assertEqual(cost.cost_usd, expected)
+
+    def test_qwen_image_3_5_tiers_and_reference_images_are_billed(self):
+        # WaveSpeed's own totals: $0.02 / $0.032 for a 1k / 2k edit of one
+        # image, $0.092 / $0.104 with ten.
+        usage = self._zero_usage()
+        cases = [
+            ({}, Decimal("0.012")),
+            ({"resolution": "2K"}, Decimal("0.024")),
+            ({"reference_count": 1}, Decimal("0.02")),
+            ({"resolution": "2K", "reference_count": 1}, Decimal("0.032")),
+            ({"reference_count": 10}, Decimal("0.092")),
+            ({"resolution": "2K", "reference_count": 10}, Decimal("0.104")),
+        ]
+        for kwargs, expected in cases:
+            with self.subTest(**kwargs):
+                cost = compute_session_cost(
+                    QWEN_IMAGE_3_5, usage, image_count=1, **kwargs
+                )
                 self.assertEqual(cost.cost_usd, expected)
 
     def test_seedream_5_5_tiers_and_reference_images_are_billed(self):

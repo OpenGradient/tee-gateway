@@ -1094,6 +1094,44 @@ class TestModelRegistry(unittest.TestCase):
                     get_model_config(alias), get_model_config("qwen-image-3.0-pro")
                 )
 
+    def test_qwen_image_3_5_resolves(self):
+        cfg = get_model_config("qwen-image-3.5")
+        self.assertEqual(cfg.provider, "wavespeed")
+        self.assertEqual(cfg.api_name, "alibaba/qwen-image-3.5/text-to-image")
+        self.assertEqual(cfg.image_edit_model, "alibaba/qwen-image-3.5/edit")
+        self.assertTrue(cfg.image_generation)
+        # WaveSpeed's model pages: $0.012 per 1k image, $0.024 per 2k image,
+        # $0.008 per input image on edits (1-10 of them).
+        self.assertEqual(cfg.per_image_price_usd, Decimal("0.012"))
+        self.assertEqual(cfg.image_default_resolution, "1K")
+        self.assertEqual(
+            {
+                k: (t.per_image_price_usd, dict(t.extra_params))
+                for k, t in cfg.image_resolutions.items()
+            },
+            {
+                "1K": (Decimal("0.012"), {"resolution": "1k"}),
+                "2K": (Decimal("0.024"), {"resolution": "2k"}),
+            },
+        )
+        self.assertEqual(cfg.per_reference_image_price_usd, Decimal("0.008"))
+        self.assertEqual(cfg.image_max_references, 10)
+        self.assertEqual(
+            dict(cfg.image_extra_params), {"enable_prompt_expansion": False}
+        )
+
+    def test_qwen_image_3_5_aliases_resolve(self):
+        for alias in (
+            "qwen-image-3-5",
+            "alibaba/qwen-image-3.5",
+            "alibaba/qwen-image-3.5/text-to-image",
+            "Qwen-Image-3.5",
+        ):
+            with self.subTest(alias=alias):
+                self.assertEqual(
+                    get_model_config(alias), get_model_config("qwen-image-3.5")
+                )
+
     def test_muse_image_2_resolves(self):
         cfg = get_model_config("muse-image-2")
         self.assertEqual(cfg.provider, "wavespeed")

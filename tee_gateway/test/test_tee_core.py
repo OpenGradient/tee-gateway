@@ -1543,6 +1543,23 @@ class TestTemperatureOmission(unittest.TestCase):
         payload = build_chat_payload(msgs, opts, stream=False)
         self.assertEqual(payload.get("temperature"), 0.0)
 
+    def test_refuseless_glm_effort_maps_to_a_listed_level(self):
+        # GLM-5.4 takes only low, high and max; any other level is a 400.
+        msgs = [{"role": "user", "content": "hi"}]
+        for sent, expected in (
+            ("none", "low"),
+            ("low", "low"),
+            ("medium", "high"),
+            ("high", "high"),
+        ):
+            with self.subTest(effort=sent):
+                opts = self._opts(
+                    "glm-5.4-abliterated", messages=msgs, reasoning_effort=sent
+                )
+                payload = build_chat_payload(msgs, opts, stream=False)
+                self.assertEqual(payload["reasoning_effort"], expected)
+                self.assertNotIn("temperature", payload)
+
     def test_forced_temperature_still_applied(self):
         msgs = [{"role": "user", "content": "hi"}]
         opts = self._opts("o4-mini", messages=msgs)
@@ -1666,6 +1683,16 @@ class TestReasoningEffortTranslation(unittest.TestCase):
             {"order": ["relace"], "allow_fallbacks": False},
         )
         self.assertEqual(payload["extra_body"]["usage"], {"include": True})
+
+    def test_openrouter_kimi_never_sends_none(self):
+        # K3.2 Flash always thinks; OpenRouter rejects effort "none" for it.
+        for sent, expected in (("none", "low"), ("low", "low"), ("medium", "medium")):
+            with self.subTest(sent=sent):
+                payload = self._payload("kimi-k3.2-flash", reasoning_effort=sent)
+                self.assertEqual(
+                    payload["extra_body"]["reasoning"], {"effort": expected}
+                )
+                self.assertNotIn("temperature", payload)
 
     def test_refuseless_kimi_maps_to_its_three_levels(self):
         for sent, expected in (
